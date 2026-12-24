@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// MANDALA 1100 — High-FPS Cartographic Canvas 2D Renderer (500 Provinces)
+// MANDALA 1100 — High-FPS Cartographic Canvas 2D Renderer (1,420 Provinces)
+// Offscreen-cached static landmass, rivers, coastlines & province fill layer
 // ---------------------------------------------------------------------------
 import {
   CULTURE_COLORS, RELIGION_COLORS, TERRAIN_INFO, TRADE_NODES,
@@ -31,7 +32,7 @@ export class AtlasRenderer {
     this.mapData = mapData;
 
     // Camera in map coordinates (center cx, cy, zoom scale)
-    this.cam = { cx: mapData.w * 0.48, cy: mapData.h * 0.49, zoom: 1.0 };
+    this.cam = { cx: mapData.w * 0.49, cy: mapData.h * 0.50, zoom: 1.0 };
     this.targetZoom = 1.0;
 
     // Prebuild Path2D objects for maximum 60fps performance
@@ -44,15 +45,201 @@ export class AtlasRenderer {
       return path;
     });
 
-    // Procedural parchment grain pattern
+    // Procedural parchment grain & occupied hatch patterns
     this.grainPattern = this._createGrainPattern();
-    // Diagonal hatch for occupied provinces
     this.hatchPattern = this._createHatchPattern();
+
+    // Offscreen Canvas Cache (smooth pan/zoom across 1,420+ provinces!)
+    this.cacheScale = 1.25;
+    this.staticShelfCanvas = this._makeOffscreen(1.0);
+    this.staticGeoCanvas = this._makeOffscreen(this.cacheScale);
+    this.fillCacheCanvas = this._makeOffscreen(this.cacheScale);
+    this._fillCacheKey = '';
+    this._buildStaticShelfCache();
+    this._buildStaticGeoCache();
 
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.width = 800;
     this.height = 600;
     this.resize();
+  }
+
+  _makeOffscreen(scale) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(this.mapData.w * scale));
+    c.height = Math.max(1, Math.round(this.mapData.h * scale));
+    return c;
+  }
+
+  _buildStaticShelfCache() {
+    const c = this.staticShelfCanvas;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.save();
+    ctx.shadowColor = 'rgba(8,18,26,0.68)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetX = 3;
+    ctx.shadowOffsetY = 5;
+    ctx.fillStyle = '#3a687d';
+    ctx.strokeStyle = '#538a9e';
+    ctx.lineWidth = 10;
+    ctx.lineJoin = 'round';
+    ctx.stroke(this.mainPath);
+    ctx.stroke(this.lankaPath);
+    ctx.fill(this.mainPath);
+    ctx.fill(this.lankaPath);
+    ctx.restore();
+  }
+
+  _buildStaticGeoCache() {
+    const c = this.staticGeoCanvas;
+    const ctx = c.getContext('2d');
+    const sc = this.cacheScale;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.save();
+    ctx.scale(sc, sc);
+
+    for (const isLanka of [false, true]) {
+      ctx.save();
+      ctx.clip(isLanka ? this.lankaPath : this.mainPath);
+
+      // Parchment grain texture
+      if (this.grainPattern) {
+        ctx.fillStyle = this.grainPattern;
+        ctx.fillRect(0, 0, this.mapData.w, this.mapData.h);
+      }
+
+      // Static hand-drawn terrain glyphs (mountains, subtle hills, canopy hints)
+      for (const p of this.mapData.provinces) {
+        if (!!p.lk !== isLanka) continue;
+        if (p.t === 'Mountains') {
+          ctx.strokeStyle = 'rgba(34,24,14,0.34)';
+          ctx.fillStyle = 'rgba(242,232,208,0.22)';
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(p.x - 9, p.y + 4); ctx.lineTo(p.x - 2, p.y - 6); ctx.lineTo(p.x + 5, p.y + 4);
+          ctx.moveTo(p.x - 1, p.y + 5); ctx.lineTo(p.x + 6, p.y - 4); ctx.lineTo(p.x + 12, p.y + 5);
+          ctx.fill();
+          ctx.stroke();
+        } else if (p.t === 'Hills') {
+          ctx.strokeStyle = 'rgba(34,24,14,0.20)';
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y + 6, 6.5, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
+        } else if (p.t === 'Forest' || p.t === 'Jungle') {
+          ctx.fillStyle = 'rgba(20,42,20,0.16)';
+          ctx.beginPath();
+          ctx.arc(p.x - 4.5, p.y + 5, 2.2, 0, Math.PI * 2);
+          ctx.arc(p.x + 4, p.y + 6, 1.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Smooth Rivers
+      ctx.strokeStyle = 'rgba(42,102,142,0.62)';
+      ctx.lineWidth = 1.85;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const rp of this.riverPaths) ctx.stroke(rp);
+
+      // Thin Interior Province Mesh
+      ctx.strokeStyle = 'rgba(30,20,12,0.30)';
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      for (const e of this.mapData.edges) {
+        const pa = this.mapData.provinces[e[0]];
+        if (!!pa.lk !== isLanka) continue;
+        ctx.moveTo(e[2], e[3]);
+        ctx.lineTo(e[4], e[5]);
+      }
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Crisp Coastline Ink Stroke
+    ctx.strokeStyle = '#140c06';
+    ctx.lineWidth = 2.1;
+    ctx.lineJoin = 'round';
+    ctx.stroke(this.mainPath);
+    ctx.stroke(this.lankaPath);
+    ctx.restore();
+  }
+
+  _computeFillCacheKey(state, ui) {
+    let h = 2166136261;
+    const provs = state.provinces;
+    for (let i = 0; i < provs.length; i++) {
+      const p = provs[i];
+      const o = p.owner || '';
+      const c = p.controller || '';
+      for (let j = 0; j < o.length; j++) h = Math.imul(h ^ o.charCodeAt(j), 16777619);
+      if (c !== o) {
+        for (let j = 0; j < c.length; j++) h = Math.imul(h ^ c.charCodeAt(j), 16777619);
+      }
+      h = Math.imul(h ^ (p.id & 255), 16777619);
+    }
+    const cCount = (ui.mode === 'custom' && ui.customSelected) ? ui.customSelected.size : -1;
+    if (cCount > 0) {
+      for (const id of ui.customSelected) h = Math.imul(h ^ (id + 17), 16777619);
+    }
+    return `${ui.mapmode || 'political'}|${ui.mode}|${state.playerId}|${ui.customColor || ''}|${cCount}|${state.turn}|${h >>> 0}`;
+  }
+
+  _ensureFillCache(state, ui) {
+    const key = this._computeFillCacheKey(state, ui);
+    if (key === this._fillCacheKey) return;
+    this._fillCacheKey = key;
+
+    const c = this.fillCacheCanvas;
+    const ctx = c.getContext('2d');
+    const sc = this.cacheScale;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.save();
+    ctx.scale(sc, sc);
+
+    for (const isLanka of [false, true]) {
+      ctx.save();
+      ctx.clip(isLanka ? this.lankaPath : this.mainPath);
+
+      for (const p of state.provinces) {
+        if (!!p.isLanka !== isLanka) continue;
+        const path = this.provPaths[p.id];
+        ctx.fillStyle = this._getProvinceColor(p, state, ui);
+        ctx.fill(path);
+
+        if (p.controller !== p.owner && ui.mapmode === 'political') {
+          ctx.fillStyle = this.hatchPattern;
+          ctx.fill(path);
+          const capK = state.kingdoms[p.controller];
+          if (capK) {
+            ctx.fillStyle = hexToRgba(capK.color, 0.28);
+            ctx.fill(path);
+          }
+        }
+      }
+
+      // Thick Kingdom International Borders (cached!)
+      ctx.strokeStyle = 'rgba(20,12,6,0.92)';
+      ctx.lineWidth = 2.35;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (const e of this.mapData.edges) {
+        const pa = state.provinces[e[0]], pb = state.provinces[e[1]];
+        if (!!pa.isLanka !== isLanka) continue;
+        const customDiff = ui.mode === 'custom' && ui.customSelected &&
+          (ui.customSelected.has(pa.id) !== ui.customSelected.has(pb.id));
+        if (pa.owner !== pb.owner || customDiff) {
+          ctx.moveTo(e[2], e[3]);
+          ctx.lineTo(e[4], e[5]);
+        }
+      }
+      ctx.stroke();
+
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   _buildPolyPath(pts) {
@@ -103,9 +290,10 @@ export class AtlasRenderer {
   }
 
   fitToMap(xOffsetRatio = 0) {
-    const sx = (this.width * 0.88) / this.mapData.w;
+    const pad = xOffsetRatio > 0 ? 0.70 : 0.88;
+    const sx = (this.width * pad) / this.mapData.w;
     const sy = (this.height * 0.88) / this.mapData.h;
-    this.cam.zoom = Math.max(0.45, Math.min(sx, sy));
+    this.cam.zoom = Math.max(0.42, Math.min(sx, sy));
     this.cam.cx = this.mapData.w * (0.49 - xOffsetRatio);
     this.cam.cy = this.mapData.h * 0.50;
   }
@@ -232,67 +420,37 @@ export class AtlasRenderer {
     // 2. Subtle Nautical Rhumb Lines & Compass Roses
     this._drawOceanChart(ctx, invZ);
 
-    // 3. Coastal Shallow-Water Shelf Glow + Land Drop Shadow
-    ctx.save();
-    ctx.shadowColor = 'rgba(8,18,26,0.65)';
-    ctx.shadowBlur = 18 * invZ;
-    ctx.shadowOffsetX = 3 * invZ;
-    ctx.shadowOffsetY = 5 * invZ;
-    ctx.fillStyle = '#3a687d';
-    ctx.strokeStyle = '#538a9e';
-    ctx.lineWidth = 10 * invZ;
-    ctx.lineJoin = 'round';
-    ctx.stroke(this.mainPath);
-    ctx.stroke(this.lankaPath);
-    ctx.fill(this.mainPath);
-    ctx.fill(this.lankaPath);
-    ctx.restore();
+    // 3. Cached Offscreen Landmass Layers (O(1) blits for silky 60fps pan/zoom!)
+    this._ensureFillCache(state, ui);
+    ctx.drawImage(this.staticShelfCanvas, 0, 0, this.mapData.w, this.mapData.h);
+    ctx.drawImage(this.fillCacheCanvas, 0, 0, this.mapData.w, this.mapData.h);
+    ctx.drawImage(this.staticGeoCanvas, 0, 0, this.mapData.w, this.mapData.h);
 
-    // 4. Separate Clipped Rendering for Mainland and Sri Lanka (zero bleed!)
-    this._drawLandLayer(ctx, state, ui, false, invZ);
-    this._drawLandLayer(ctx, state, ui, true, invZ);
+    // 4. Lightweight Dynamic Highlights (hover, selected, custom brush, peace targets)
+    this._drawDynamicHighlights(ctx, state, ui, invZ);
 
-    // 5. Crisp Coastline Ink Stroke
-    ctx.strokeStyle = '#140c06';
-    ctx.lineWidth = Math.max(1.2, 2.0 * Math.pow(invZ, 0.7));
-    ctx.lineJoin = 'round';
-    ctx.stroke(this.mainPath);
-    ctx.stroke(this.lankaPath);
+    // 5. Sea Lanes & Strait Crossings (Rama Setu, Bay of Bengal, Arabian Sea)
+    this._drawSeaLanes(ctx, state, invZ);
 
-    // 6. Adam's Bridge (Rama Setu) Strait Crossing dashed indicator
-    const rames = state.provinces.find(p => p.name === 'Rameswaram');
-    const mannar = state.provinces.find(p => p.name === 'Mannar');
-    if (rames && mannar) {
-      ctx.save();
-      ctx.strokeStyle = '#f2dfb3';
-      ctx.lineWidth = Math.max(1.0, 1.8 * invZ);
-      ctx.setLineDash([4 * invZ, 3 * invZ]);
-      ctx.beginPath();
-      ctx.moveTo(rames.x, rames.y);
-      ctx.lineTo(mannar.x, mannar.y);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 7. Trade Node Arrows & Medallions (in Trade Mapmode)
+    // 6. Trade Node Arrows & Medallions (in Trade Mapmode)
     if (ui.mapmode === 'trade') {
       this._drawTradeOverlay(ctx, invZ);
     }
 
-    // 8. Kingdom Political Labels (sized to realm span, clean parchment halo!)
+    // 7. Kingdom Political Labels (sized to realm span, clean parchment halo!)
     if (ui.mapmode === 'political' || ui.mapmode === 'diplomacy' || ui.mode === 'pick' || ui.mode === 'custom') {
       this._drawKingdomLabels(ctx, state, ui, z);
     }
 
-    // 9. City Dots, Capitals, Sacred Centers, Forts, Siege Rings & Hover Labels
+    // 8. City Dots, Capitals, Sacred Centers, Forts, Siege Rings & Hover Labels
     this._drawLandmarks(ctx, state, ui, z, invZ);
 
-    // 10. Reachable Army Move Highlights
+    // 9. Reachable Army Move Highlights
     if (ui.mode === 'play' && ui.selectedArmyId) {
       this._drawArmyMoveTargets(ctx, state, ui, invZ);
     }
 
-    // 11. Animated Army Banners
+    // 10. Animated Army Banners
     if (ui.mode === 'play') {
       this._drawArmies(ctx, state, ui, invZ, z);
     }
@@ -305,15 +463,15 @@ export class AtlasRenderer {
     ctx.strokeStyle = 'rgba(205,220,230,0.065)';
     ctx.lineWidth = Math.max(0.6, invZ);
     const roses = [
-      { x: 185, y: 860, r: 38 },
-      { x: 930, y: 830, r: 34 },
+      { x: 585, y: 965, r: 42 },
+      { x: 1325, y: 995, r: 38 },
     ];
     for (const rose of roses) {
       for (let i = 0; i < 16; i++) {
         const ang = (i * Math.PI) / 8;
         ctx.beginPath();
         ctx.moveTo(rose.x, rose.y);
-        ctx.lineTo(rose.x + Math.cos(ang) * 1100, rose.y + Math.sin(ang) * 1100);
+        ctx.lineTo(rose.x + Math.cos(ang) * 1800, rose.y + Math.sin(ang) * 1800);
         ctx.stroke();
       }
       // Subtle compass rose medallion
@@ -338,138 +496,91 @@ export class AtlasRenderer {
       ctx.restore();
     }
 
-    // Sea labels
+    // Sea labels (positioned cleanly for 1850 x 1275)
     ctx.fillStyle = 'rgba(218,225,222,0.22)';
-    ctx.font = `italic 600 22px "Palatino Linotype", Georgia, serif`;
+    ctx.font = `italic 600 24px "Palatino Linotype", Georgia, serif`;
     ctx.textAlign = 'center';
-    ctx.fillText('ARABIAN SEA', 205, 745);
-    ctx.fillText('BAY OF BENGAL', 915, 725);
-    ctx.fillText('INDIAN OCEAN', 725, 1125);
+    ctx.fillText('ARABIAN SEA', 610, 825);
+    ctx.fillText('BAY OF BENGAL', 1305, 865);
+    ctx.font = `italic 600 22px "Palatino Linotype", Georgia, serif`;
+    ctx.fillText('INDIAN OCEAN', 1225, 1230);
+    ctx.font = `italic 600 17px "Palatino Linotype", Georgia, serif`;
+    ctx.fillText('ANDAMAN SEA', 1535, 1085);
+    ctx.font = `italic 600 13px "Palatino Linotype", Georgia, serif`;
+    ctx.fillText('GULF OF OMAN', 435, 625);
     ctx.restore();
   }
 
-  _drawLandLayer(ctx, state, ui, isLanka, invZ) {
+  _drawDynamicHighlights(ctx, state, ui, invZ) {
     ctx.save();
-    ctx.clip(isLanka ? this.lankaPath : this.mainPath);
+    for (const isLanka of [false, true]) {
+      ctx.save();
+      ctx.clip(isLanka ? this.lankaPath : this.mainPath);
 
-    // Fill each province
-    for (const p of state.provinces) {
-      if (!!p.isLanka !== isLanka) continue;
-      const path = this.provPaths[p.id];
-      ctx.fillStyle = this._getProvinceColor(p, state, ui);
-      ctx.fill(path);
-
-      // Occupied hatching
-      if (p.controller !== p.owner && ui.mapmode === 'political') {
-        ctx.fillStyle = this.hatchPattern;
-        ctx.fill(path);
-        const capK = state.kingdoms[p.controller];
-        if (capK) {
-          ctx.fillStyle = hexToRgba(capK.color, 0.28);
-          ctx.fill(path);
-        }
-      }
-
-      // Highlight selected / hovered / custom-selected
-      if (p.id === ui.selectedProvId) {
-        ctx.fillStyle = 'rgba(255,244,196,0.28)';
-        ctx.fill(path);
-      } else if (p.id === ui.hoverProvId) {
-        ctx.fillStyle = 'rgba(255,244,210,0.18)';
-        ctx.fill(path);
-      }
-      if (ui.mode === 'custom' && ui.customSelected?.has(p.id)) {
+      if (ui.mode === 'custom' && ui.customSelected?.size) {
         ctx.strokeStyle = 'rgba(255,236,168,0.85)';
         ctx.lineWidth = Math.max(1.2, 2.0 * invZ);
-        ctx.stroke(path);
+        for (const id of ui.customSelected) {
+          const p = state.provinces[id];
+          if (p && !!p.isLanka === isLanka) ctx.stroke(this.provPaths[id]);
+        }
       }
-      // Peace target highlight
-      if (ui.peaceSelectedProvs && ui.peaceSelectedProvs.has(p.id)) {
+      if (ui.peaceSelectedProvs?.size) {
         ctx.fillStyle = 'rgba(244,208,104,0.45)';
-        ctx.fill(path);
+        for (const id of ui.peaceSelectedProvs) {
+          const p = state.provinces[id];
+          if (p && !!p.isLanka === isLanka) ctx.fill(this.provPaths[id]);
+        }
       }
-    }
-
-    // Subtle parchment grain over all mineral pigments!
-    if (this.grainPattern) {
-      ctx.fillStyle = this.grainPattern;
-      ctx.fillRect(0, 0, this.mapData.w, this.mapData.h);
-    }
-
-    // Subtle hand-drawn mountain peaks & terrain glyph hints
-    ctx.save();
-    for (const p of state.provinces) {
-      if (!!p.isLanka !== isLanka) continue;
-      if (p.terrain === 'Mountains') {
-        ctx.strokeStyle = 'rgba(34,24,14,0.34)';
-        ctx.fillStyle = 'rgba(242,232,208,0.22)';
-        ctx.lineWidth = 0.85;
-        ctx.beginPath();
-        ctx.moveTo(p.x - 9, p.y + 4); ctx.lineTo(p.x - 2, p.y - 6); ctx.lineTo(p.x + 5, p.y + 4);
-        ctx.moveTo(p.x - 1, p.y + 5); ctx.lineTo(p.x + 6, p.y - 4); ctx.lineTo(p.x + 12, p.y + 5);
-        ctx.fill();
-        ctx.stroke();
-      } else if (p.terrain === 'Hills' && this.cam.zoom >= 0.85) {
-        ctx.strokeStyle = 'rgba(34,24,14,0.24)';
-        ctx.lineWidth = 0.75;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y + 6, 7, Math.PI * 1.15, Math.PI * 1.85);
-        ctx.stroke();
-      } else if ((p.terrain === 'Forest' || p.terrain === 'Jungle') && this.cam.zoom >= 1.15) {
-        ctx.fillStyle = 'rgba(20,42,20,0.18)';
-        ctx.beginPath();
-        ctx.arc(p.x - 5, p.y + 5, 2.5, 0, Math.PI * 2);
-        ctx.arc(p.x + 4, p.y + 6, 2.2, 0, Math.PI * 2);
-        ctx.fill();
+      if (ui.hoverProvId >= 0 && ui.hoverProvId !== ui.selectedProvId) {
+        const hp = state.provinces[ui.hoverProvId];
+        if (hp && !!hp.isLanka === isLanka) {
+          ctx.fillStyle = 'rgba(255,244,210,0.20)';
+          ctx.fill(this.provPaths[hp.id]);
+        }
       }
+      if (ui.selectedProvId >= 0) {
+        const sp = state.provinces[ui.selectedProvId];
+        if (sp && !!sp.isLanka === isLanka) {
+          ctx.fillStyle = 'rgba(255,244,196,0.26)';
+          ctx.fill(this.provPaths[sp.id]);
+          ctx.strokeStyle = '#f7e1a1';
+          ctx.lineWidth = Math.max(1.8, 2.8 * invZ);
+          ctx.stroke(this.provPaths[sp.id]);
+        }
+      }
+      ctx.restore();
     }
     ctx.restore();
+  }
 
-    // Smooth Rivers
+  _drawSeaLanes(ctx, state, invZ) {
+    const lanes = this.mapData.seaLanes || [];
+    if (!lanes.length) return;
     ctx.save();
-    ctx.strokeStyle = 'rgba(42,102,142,0.58)';
-    ctx.lineWidth = Math.max(1.0, 1.8 * Math.pow(invZ, 0.55));
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const rp of this.riverPaths) ctx.stroke(rp);
-    ctx.restore();
-
-    // Thin Interior Province Borders
-    ctx.save();
-    ctx.strokeStyle = 'rgba(30,20,12,0.34)';
-    ctx.lineWidth = Math.max(0.45, 0.75 * Math.pow(invZ, 0.6));
-    for (const e of this.mapData.edges) {
-      const pa = state.provinces[e[0]], pb = state.provinces[e[1]];
-      if (!!pa.isLanka !== isLanka) continue;
-      if (pa.owner === pb.owner) {
-        ctx.beginPath(); ctx.moveTo(e[2], e[3]); ctx.lineTo(e[4], e[5]); ctx.stroke();
+    for (const [a, b, kind] of lanes) {
+      const pa = state.provinces[a];
+      const pb = state.provinces[b];
+      if (!pa || !pb) continue;
+      ctx.beginPath();
+      if (kind === 'strait') {
+        ctx.strokeStyle = 'rgba(242,223,179,0.85)';
+        ctx.lineWidth = Math.max(1.0, 1.8 * invZ);
+        ctx.setLineDash([4 * invZ, 3 * invZ]);
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+      } else {
+        ctx.strokeStyle = 'rgba(242,223,179,0.52)';
+        ctx.lineWidth = Math.max(1.0, 1.6 * invZ);
+        ctx.setLineDash([7 * invZ, 5 * invZ]);
+        const mx = (pa.x + pb.x) * 0.5;
+        const arc = pa.name === 'Hormuz' ? 48 : 88;
+        const my = (pa.y + pb.y) * 0.5 + arc;
+        ctx.moveTo(pa.x, pa.y);
+        ctx.quadraticCurveTo(mx, my, pb.x, pb.y);
       }
+      ctx.stroke();
     }
-
-    // Thick Kingdom International Borders (double inked for EU4 readability!)
-    ctx.strokeStyle = 'rgba(20,12,6,0.92)';
-    ctx.lineWidth = Math.max(1.4, 2.5 * Math.pow(invZ, 0.65));
-    ctx.lineCap = 'round';
-    for (const e of this.mapData.edges) {
-      const pa = state.provinces[e[0]], pb = state.provinces[e[1]];
-      if (!!pa.isLanka !== isLanka) continue;
-      const customDiff = ui.mode === 'custom' && ui.customSelected &&
-        (ui.customSelected.has(pa.id) !== ui.customSelected.has(pb.id));
-      if (pa.owner !== pb.owner || customDiff) {
-        ctx.beginPath(); ctx.moveTo(e[2], e[3]); ctx.lineTo(e[4], e[5]); ctx.stroke();
-      }
-    }
-    // Golden outer highlight on selected province
-    if (ui.selectedProvId >= 0) {
-      const sp = state.provinces[ui.selectedProvId];
-      if (sp && !!sp.isLanka === isLanka) {
-        ctx.strokeStyle = '#f7e1a1';
-        ctx.lineWidth = Math.max(1.8, 2.8 * invZ);
-        ctx.stroke(this.provPaths[sp.id]);
-      }
-    }
-    ctx.restore();
-
     ctx.restore();
   }
 

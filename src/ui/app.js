@@ -2,20 +2,20 @@
 // MANDALA 1100 — Main Game Controller & UI Views
 // ---------------------------------------------------------------------------
 import {
-  BUILDINGS, CUSTOM_SWATCHES, EMBLEMS, GOVERNMENTS, SACRED_SEATS,
+  BUILDINGS, CUSTOM_SWATCHES, EMBLEMS, EMPIRE_OVEREXT_THRESHOLD, GOVERNMENTS, SACRED_SEATS,
   SEASONS, TECHS, TERRAIN_INFO, TRADE_GOODS, TRADE_NODES, UNIT_ORDER, UNIT_TYPES,
 } from '../engine/constants.js';
 import {
   calcEconomy, calcKingdomScore, computeTradeNodes, createBaseCampaign,
-  getActiveWarBetween, getDateLabel, getKingdomBonuses, getKingdomProvinces,
-  totalSoldiers,
+  getActiveWarBetween, getDateLabel, getEmpireOverextension, getKingdomBonuses,
+  getKingdomProvinces, totalSoldiers,
 } from '../engine/state.js';
 import {
   assaultSiege, boostStability, breakAlliance, buildStructure, coreProvince,
   demandVassalage, declareWar, developProvince, endTurn, fabricateClaim,
   finishPendingTactical, forgeAlliance, hireGeneral, improveRelations,
   mergeArmiesAtProvince, moveArmy, negotiatePeace, openTacticalFromPending,
-  recruitRegiment, repayLoan, researchTech, resolveEventChoice,
+  pacifyGovernors, recruitRegiment, repayLoan, researchTech, resolveEventChoice,
   resolvePendingAuto, sendGift, suppressUnrest, takeLoan,
 } from '../engine/simulation.js';
 import { quickResolveRemaining } from '../engine/battle.js';
@@ -25,7 +25,7 @@ import {
 } from './battle_view.js';
 import { sfx } from './audio.js';
 
-const SAVE_KEY = 'mandala_1100_save_v1_1';
+const SAVE_KEY = 'mandala_1100_save_v1_3';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -59,7 +59,7 @@ export function bootMandalaGame(mapData) {
   const toastBar = document.getElementById('toast-bar');
 
   const renderer = new AtlasRenderer(canvas, mapData);
-  const titleOffset = () => (window.innerWidth > 900 ? 0.14 : 0);
+  const titleOffset = () => (window.innerWidth > 900 ? 0.185 : 0);
   renderer.fitToMap(titleOffset());
 
   // Application State
@@ -402,11 +402,12 @@ export function bootMandalaGame(mapData) {
       <div class="title-overlay">
         <div class="title-hero">
           <h1>Mandala 1100</h1>
-          <div class="tagline">v1.1 · India, Pakistan &amp; Afghanistan · 1100 – 1200 CE</div>
+          <div class="tagline">v1.3 · Persia, Transoxiana, India, Tibet, Burma &amp; Lanna · 1100 – 1200 CE</div>
           <p>
-            Command one of <b>40 medieval polities</b>—or carve out your own custom realm of
-            <b>any number of provinces (1–799)</b>—across an expanded <b>800-province map</b> spanning
-            India, Pakistan, Afghanistan &amp; Sri Lanka. Rule like EU4, clash in turn-based tactical battles like Total War.
+            Command one of <b>54 medieval polities</b>—or carve out your own custom realm of
+            <b>any number of provinces (1–1,419)</b>—across an expanded <b>1,420-province map</b> spanning
+            Persia, Khorasan, Khwarazm, Transoxiana, India, Tibet, Burma, Lanna &amp; Sri Lanka, linked by
+            maritime sea lanes and imperial succession crises.
           </p>
           <div class="title-btns">
             <button class="btn btn-gold" id="btn-play-hist">Play Historical Realm</button>
@@ -414,7 +415,7 @@ export function bootMandalaGame(mapData) {
             ${hasSave ? `<button class="btn btn-parch" id="btn-load-title">Continue Saved Game</button>` : ''}
           </div>
           <div style="margin-top:10px;display:flex;gap:10px;font-size:11px;color:var(--cream-dim);">
-            <span>v1.1 Hind &amp; Khorasan</span>·<span>800 Provinces</span>·<span>Turn-Based 4X</span>
+            <span>v1.3 Silk Road &amp; Sea Lanes</span>·<span>1,420 Provinces</span>·<span>Turn-Based 4X</span>
           </div>
         </div>
         <div style="align-self:flex-end;pointer-events:auto;background:rgba(20,14,10,0.8);border:1px solid var(--brass-dim);border-radius:5px;padding:6px 10px;font-size:11px;color:var(--cream-dim);">
@@ -559,7 +560,7 @@ export function bootMandalaGame(mapData) {
         </div>
         <div class="setup-body">
           <p style="font-size:11px;color:var(--cream-dim);line-height:1.4;">
-            Click <b>any provinces on the map</b> to claim them for your kingdom (1 to 799!). Hold <b>Shift+Drag</b> or pick a brush to paint rapidly.
+            Click <b>any provinces on the map</b> to claim them for your kingdom (1 to 1419!). Hold <b>Shift+Drag</b> or pick a brush to paint rapidly.
           </p>
 
           <div style="display:flex;gap:4px;flex-wrap:wrap;">
@@ -578,6 +579,8 @@ export function bootMandalaGame(mapData) {
             <button class="btn btn-sm" data-preset="40">40</button>
             <button class="btn btn-sm" data-preset="100">100</button>
             <button class="btn btn-sm" data-preset="200">200</button>
+            <button class="btn btn-sm" data-preset="300">300</button>
+            <button class="btn btn-sm" data-preset="400">400</button>
             <button class="btn btn-sm" id="btn-rand-cluster">Random</button>
           </div>
 
@@ -586,7 +589,7 @@ export function bootMandalaGame(mapData) {
             <div class="field"><label>Ruler Name</label><input id="inp-cruler" value="${esc(ui.customRuler)}" maxlength="26"/></div>
             <div class="field"><label>Title</label>
               <select id="sel-ctitle">
-                ${['Maharaja','Raja','Chhatrapati','Sultan','Malik','Amir','Samanta','Rani','Chakravartin'].map(t => `<option ${ui.customTitle===t?'selected':''}>${t}</option>`).join('')}
+                ${['Maharaja','Raja','Chhatrapati','Sultan','Shah','Khan','Atabeg','Dai','Malik','Amir','Samanta','Rani','Chakravartin','Gyalpo','Tsenpo','Sawbwa','Phaya','Min'].map(t => `<option ${ui.customTitle===t?'selected':''}>${t}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -599,7 +602,7 @@ export function bootMandalaGame(mapData) {
             </div>
             <div class="field"><label>State Faith</label>
               <select id="sel-crel">
-                ${['Shaiva','Vaishnava','Buddhist','Jain','Sunni','Ismaili','Shakta'].map(r => `<option ${ui.customRel===r?'selected':''}>${r}</option>`).join('')}
+                ${['Shaiva','Vaishnava','Buddhist','Vajrayana','Jain','Sunni','Ismaili','Shakta'].map(r => `<option ${ui.customRel===r?'selected':''}>${r}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -737,6 +740,12 @@ export function bootMandalaGame(mapData) {
             <span class="lbl">Stab</span><span class="val">${k.stab >= 0 ? '+' : ''}${k.stab}</span>
             <span class="lbl" style="margin-left:4px;">Prs</span><span class="val">${Math.round(k.prestige)}</span>
           </div>
+          ${(eco.provCount > EMPIRE_OVEREXT_THRESHOLD || (k.govDisloyalty || 0) > 0) ? `
+            <div class="res-pill" title="Governor Loyalty (empires over ${EMPIRE_OVEREXT_THRESHOLD} provs face succession & satrap revolts)">
+              <span class="lbl">Satraps</span>
+              <span class="val" style="color:${(k.govDisloyalty || 0) >= 60 ? '#ff8b78' : ((k.govDisloyalty || 0) >= 35 ? '#f5cf6e' : '#7ae09d')}">${Math.round(100 - (k.govDisloyalty || 0))}%</span>
+            </div>
+          ` : ''}
         </div>
         <div class="hud-actions">
           <button class="btn btn-sm" id="nav-court">Court</button>
@@ -754,7 +763,7 @@ export function bootMandalaGame(mapData) {
         <button id="zm-in" title="Zoom In">+</button>
         <button id="zm-out" title="Zoom Out">−</button>
         <button id="zm-cap" title="Focus Capital">⌖</button>
-        <button id="zm-fit" title="Full India Map">🗺</button>
+        <button id="zm-fit" title="Full Map">🗺</button>
       </div>
 
       <div class="dock-bottom-left">
@@ -1045,7 +1054,7 @@ export function bootMandalaGame(mapData) {
           </div>
           <div style="background:rgba(255,249,236,0.7);padding:10px;border:1px solid var(--parchment-edge);border-radius:5px;display:flex;flex-direction:column;gap:8px;">
             <div class="sec-title">Crown Governance</div>
-            <div style="font-size:12px;"><b>${esc(k.title)} ${esc(k.ruler)}</b> · Stats: ${k.admRuler}/${k.dipRuler}/${k.milRuler}</div>
+            <div style="font-size:12px;"><b>${esc(k.title)} ${esc(k.ruler)}</b> · Age ${k.rulerAge || 32} (Reign ${k.reignYears || 1}y) · Stats: ${k.admRuler}/${k.dipRuler}/${k.milRuler}</div>
             <div style="font-size:11px;color:var(--ink-soft);">${esc(k.govLabel)} · Faith: ${k.rel} · Culture: ${k.cul}</div>
             <div style="display:flex;gap:5px;align-items:center;font-size:11px;">
               <span>Tax Policy:</span>
@@ -1056,9 +1065,21 @@ export function bootMandalaGame(mapData) {
               <button class="btn btn-sm btn-parch" id="btn-loan">Take Loan (+140g)</button>
               <button class="btn btn-sm btn-parch" id="btn-repay" ${k.loans <= 0 ? 'disabled' : ''}>Repay Loan (140g)</button>
             </div>
+            <div style="border-top:1px solid rgba(110,82,46,0.2);padding-top:6px;display:flex;flex-direction:column;gap:5px;">
+              <div style="font-size:11px;display:flex;justify-content:space-between;">
+                <span><b>Satrap / Governor Loyalty</b> (${eco.provCount}/${EMPIRE_OVEREXT_THRESHOLD} cap)</span>
+                <b style="color:${(k.govDisloyalty||0)>=60?'#9c2b24':((k.govDisloyalty||0)>=35?'#9c6b17':'#2b6e4e')}">${Math.round(100 - (k.govDisloyalty||0))}% Loyal</b>
+              </div>
+              ${(eco.provCount > EMPIRE_OVEREXT_THRESHOLD || (k.govDisloyalty || 0) > 0) ? `
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                  <button class="btn btn-sm btn-parch" id="btn-pac-gold">Imperial Stipends (${90 + Math.round(getEmpireOverextension(eco.provCount) * 0.6)}g)</button>
+                  <button class="btn btn-sm btn-parch" id="btn-pac-adm">Rotate Governors (65 ADM)</button>
+                </div>
+              ` : `<div style="font-size:10px;color:var(--ink-soft);">Regional governors remain obedient while realm stays at or below ${EMPIRE_OVEREXT_THRESHOLD} provinces.</div>`}
+            </div>
           </div>
         </div>
-        <div class="sec-title">Indian Trade Nodes</div>
+        <div class="sec-title">Mandala Trade Nodes</div>
         <table class="ledger">
           <thead><tr><th>Node</th><th>Node Value</th><th>Your Power Share</th><th>Est. Income</th></tr></thead>
           <tbody>
@@ -1080,6 +1101,10 @@ export function bootMandalaGame(mapData) {
     document.getElementById('btn-stab').onclick = () => { const r = boostStability(state, k.id); toast(r.msg); renderUI(); };
     document.getElementById('btn-loan').onclick = () => { const r = takeLoan(state, k.id); if (r.ok) sfx.coin(); toast(r.msg); renderUI(); };
     document.getElementById('btn-repay').onclick = () => { const r = repayLoan(state, k.id); if (r.ok) sfx.coin(); toast(r.msg); renderUI(); };
+    const pg = document.getElementById('btn-pac-gold');
+    if (pg) pg.onclick = () => { const r = pacifyGovernors(state, k.id, 'gold'); if (r.ok) sfx.coin(); toast(r.msg); renderUI(); };
+    const pa = document.getElementById('btn-pac-adm');
+    if (pa) pa.onclick = () => { const r = pacifyGovernors(state, k.id, 'adm'); if (r.ok) sfx.click(); toast(r.msg); renderUI(); };
   }
 
   function renderTechModal() {
@@ -1288,7 +1313,7 @@ export function bootMandalaGame(mapData) {
       <div class="modal-head"><h2>Imperial Ledger & Chronicle</h2><button class="drawer-close" id="m-close">×</button></div>
       <div class="modal-body">
         <div style="font-size:11px;padding:6px 10px;background:rgba(196,155,74,0.18);border:1px solid #9e752c;border-radius:4px;">
-          <b>Victory Paths:</b> Control <b>240 provinces</b> (${getKingdomProvinces(state, state.playerId).length}/240) ·
+          <b>Victory Paths:</b> Control <b>426 provinces</b> (${getKingdomProvinces(state, state.playerId).length}/426) ·
           Hold all <b>7 Sacred Seats</b> (${heldSeats.length}/7: ${SACRED_SEATS.map(s => heldSeats.includes(s) ? `<b>${s}✓</b>` : s).join(', ')}) ·
           Rank <b>#1 at 1200 CE</b>
         </div>
@@ -1363,9 +1388,9 @@ export function bootMandalaGame(mapData) {
       toast('Exported JSON save.');
     };
     document.getElementById('sv-menu').onclick = () => {
-      ui.modal = null; ui.mode = 'title';
+      ui.modal = null; ui.mode = 'title'; ui.mapmode = 'political';
       state = createBaseCampaign(mapData, { playerKingdomId: 'chola' });
-      renderer.fitToMap(); renderUI();
+      renderer.fitToMap(titleOffset()); renderUI();
     };
   }
 

@@ -2,7 +2,7 @@
 // MANDALA 1100 — Campaign State, Economy, Diplomacy & Custom Kingdom Builder
 // ---------------------------------------------------------------------------
 import {
-  BUILDINGS, GOVERNMENTS, SEASONS, TERRAIN_INFO, TRADE_GOODS, TRADE_NODES,
+  BUILDINGS, EMPIRE_OVEREXT_THRESHOLD, GOVERNMENTS, SEASONS, TERRAIN_INFO, TRADE_GOODS, TRADE_NODES,
   UNIT_ORDER, UNIT_TYPES, GENERAL_NAMES, ARMY_NAMES, SACRED_SEATS,
 } from './constants.js';
 
@@ -132,6 +132,10 @@ export function createBaseCampaign(mapData, opts = {}) {
       allies: {},
       marriages: {},
       ae: 0, // aggressive expansion
+      rulerAge: Math.floor(26 + Math.random() * 20),
+      reignYears: Math.floor(2 + Math.random() * 8),
+      govDisloyalty: 0,
+      lastSuccessionYear: 1100,
       isPlayer: false,
       isCustom: false,
     };
@@ -139,7 +143,7 @@ export function createBaseCampaign(mapData, opts = {}) {
 
   let activePlayerId = playerKingdomId;
 
-  // Apply Custom Kingdom carve-out! (Supports ANY count from 1 to 499!)
+  // Apply Custom Kingdom carve-out! (Supports ANY count from 1 to 1419!)
   if (customKingdom && customKingdom.provIds && customKingdom.provIds.length > 0) {
     const cid = 'custom_player';
     activePlayerId = cid;
@@ -160,7 +164,7 @@ export function createBaseCampaign(mapData, opts = {}) {
       govLabel: govObj.name,
       rel,
       cul,
-      desc: 'A freshly forged realm seeking supremacy across medieval Bharatavarsha.',
+      desc: 'A freshly forged realm seeking supremacy across medieval Eurasia and Bharatavarsha.',
       bonusLabel: govObj.desc,
       capital: capId,
       admRuler: 5,
@@ -184,6 +188,10 @@ export function createBaseCampaign(mapData, opts = {}) {
       allies: {},
       marriages: {},
       ae: 0,
+      rulerAge: 30,
+      reignYears: 1,
+      govDisloyalty: 0,
+      lastSuccessionYear: 1100,
       isPlayer: true,
       isCustom: true,
     };
@@ -254,6 +262,18 @@ export function createBaseCampaign(mapData, opts = {}) {
       if ((a === 'ghurid' && b === 'ghaznavid') || (a === 'ghaznavid' && b === 'ghurid')) op -= 55;
       if ((a === 'ghurid' && b === 'seljuk') || (a === 'seljuk' && b === 'ghurid')) op -= 30;
       if ((a === 'kalat' && b === 'makran') || (a === 'makran' && b === 'kalat')) op -= 20;
+      if ((a === 'pagan' && b === 'mon') || (a === 'mon' && b === 'pagan')) op -= 45;
+      if ((a === 'pagan' && b === 'arakan') || (a === 'arakan' && b === 'pagan')) op -= 35;
+      if ((a === 'shan' && b === 'pagan') || (a === 'pagan' && b === 'shan')) op -= 30;
+      if ((a === 'guge' && b === 'utsang') || (a === 'utsang' && b === 'guge')) op -= 35;
+      if ((a === 'mon' && b === 'haripunjaya') || (a === 'haripunjaya' && b === 'mon')) op -= 30;
+      if ((a === 'seljuk' && b === 'alamut') || (a === 'alamut' && b === 'seljuk')) op -= 65;
+      if ((a === 'seljuk' && b === 'khwarazm') || (a === 'khwarazm' && b === 'seljuk')) op -= 35;
+      if ((a === 'seljuk' && b === 'fars') || (a === 'fars' && b === 'seljuk')) op -= 30;
+      if ((a === 'seljuk' && b === 'karakhanid') || (a === 'karakhanid' && b === 'seljuk')) op -= 35;
+      if ((a === 'karakhanid' && b === 'khwarazm') || (a === 'khwarazm' && b === 'karakhanid')) op -= 30;
+      if ((a === 'hormuz' && b === 'kerman') || (a === 'kerman' && b === 'hormuz')) op -= 25;
+      if ((a === 'azerbaijan' && b === 'alamut') || (a === 'alamut' && b === 'azerbaijan')) op -= 35;
       kingdoms[a].relations[b] = clamp(Math.round(op + (Math.random() * 20 - 10)), -120, 120);
     }
   }
@@ -323,7 +343,7 @@ export function createBaseCampaign(mapData, opts = {}) {
 
   // Seed one historical rivalry war? Keep turn 1 peaceful so player has agency (with instant War option!)
   const state = {
-    version: '1.1',
+    version: '1.3',
     turn: 1,
     year: 1100,
     seasonIdx: 0,
@@ -340,7 +360,7 @@ export function createBaseCampaign(mapData, opts = {}) {
     pendingEvent: null,
     pendingBattle: null,
     chronicle: [
-      { turn: 1, date: 'Spring 1100', text: `${pK.ruler} raises the banner of ${pK.name} over ${provinces[pK.capital].name}. The 800-province Mandala awaits its Chakravartin.`, type: 'royal' },
+      { turn: 1, date: 'Spring 1100', text: `${pK.ruler} raises the banner of ${pK.name} over ${provinces[pK.capital].name}. The 1,420-province Mandala awaits its Chakravartin.`, type: 'royal' },
     ],
     victory: null,
     endless: false,
@@ -361,7 +381,11 @@ function defaultEmblem(id) {
     kakatiya: 'crown', yadava: 'conch', pandya: 'peacock', chera: 'elephant',
     lanka: 'lion', kamarupa: 'elephant', mewar: 'sun', marwar: 'sword',
     jaisalmer: 'crown', shilahara: 'conch', kadamba: 'lion', kosala: 'elephant',
-    kangra: 'trident', nepal: 'trident', ladakh: 'chakra', tripod: 'lotus',
+    kangra: 'trident', nepal: 'trident', ladakh: 'chakra', tripura: 'lotus',
+    pagan: 'peacock', guge: 'lotus', utsang: 'chakra', arakan: 'conch',
+    mon: 'lotus', haripunjaya: 'elephant', shan: 'tiger',
+    khwarazm: 'crescent', karakhanid: 'sword', kerman: 'lion', fars: 'sun',
+    azerbaijan: 'crown', alamut: 'trident', hormuz: 'conch',
   };
   return map[id] || 'chakra';
 }
@@ -565,9 +589,9 @@ export function checkVictory(state) {
   if (!pK || !pK.alive || pProvs.length === 0) {
     return { type: 'defeat', title: 'Fall of the Dynasty', reason: `Your realm ${pK?.name || ''} has lost all its lands and passed into chronicle.` };
   }
-  // Chakravartin Hegemony: 240+ provinces (30% of 800-province realm!)
-  if (pProvs.length >= 240) {
-    return { type: 'victory', title: 'Chakravartin of Hind & Khorasan', reason: `You hold ${pProvs.length} provinces across India, Pakistan, and Afghanistan — unrivaled sovereign of the Mandala!` };
+  // Chakravartin Hegemony: 426+ provinces (30% of 1,420-province realm!)
+  if (pProvs.length >= 426) {
+    return { type: 'victory', title: 'Chakravartin of the Mandala', reason: `You hold ${pProvs.length} provinces across Persia, Transoxiana, India, Tibet, Burma, and Lanna — unrivaled sovereign of the medieval world!` };
   }
   // 7 Sacred Imperial Seats
   const heldSeats = SACRED_SEATS.filter(name => pProvs.some(p => p.name === name));
@@ -581,11 +605,16 @@ export function checkVictory(state) {
       .sort((a, b) => b.score - a.score);
     const myRank = ranks.findIndex(r => r.id === state.playerId) + 1;
     if (myRank === 1) {
-      return { type: 'victory', title: 'Supreme Sovereign of 1200 CE', reason: `As the twelfth century closes, ${pK.name} stands #1 across all India!` };
+      return { type: 'victory', title: 'Supreme Sovereign of 1200 CE', reason: `As the twelfth century closes, ${pK.name} stands #1 across the Mandala!` };
     }
     return { type: 'era_end', title: `Chronicle of 1200 CE — Rank #${myRank}`, reason: `You guided ${pK.name} to Rank #${myRank} with ${pProvs.length} provinces. Continue playing in Endless Mode?` };
   }
   return null;
+}
+
+export function getEmpireOverextension(provCount) {
+  if (provCount <= EMPIRE_OVEREXT_THRESHOLD) return 0;
+  return provCount - EMPIRE_OVEREXT_THRESHOLD;
 }
 
 export function calcKingdomScore(state, kid) {

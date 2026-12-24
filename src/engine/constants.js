@@ -43,21 +43,31 @@ export const TRADE_GOODS = {
   Dates:     { price: 2.9, bonus: '+8% Supply', icon: '🌴' },
   Raisins:   { price: 3.1, bonus: '+8% Tax', icon: '🍇' },
   Fish:      { price: 2.6, bonus: '+10% Manpower', icon: '🐟' },
+  Tin:       { price: 3.4, bonus: '+8% Prod', icon: '⛏' },
+  Turquoise: { price: 4.5, bonus: '+12% Prestige', icon: '💠' },
+  Paper:     { price: 3.6, bonus: '+10% Prod', icon: '📜' },
 };
 
+export const EMPIRE_OVEREXT_THRESHOLD = 250;
+
 export const TRADE_NODES = {
-  khorasan:   { name: 'Khorasan & Kabul', x: 200, y: 165, feeds: ['indus', 'gujarat'], baseValue: 26, color: '#8f4c6e' },
-  gujarat:    { name: 'Gujarat & Makran', x: 315, y: 585, feeds: [], baseValue: 26, color: '#d99e36' },
-  indus:      { name: 'Indus-Doab', x: 475, y: 295, feeds: ['gujarat'], baseValue: 24, color: '#3b8c6e' },
-  bengal:     { name: 'Bengal Delta', x: 950, y: 565, feeds: ['coromandel'], baseValue: 28, color: '#2b7a9e' },
-  coromandel: { name: 'Coromandel', x: 685, y: 915, feeds: ['malabar'], baseValue: 26, color: '#c45b2c' },
-  malabar:    { name: 'Malabar Coast', x: 465, y: 955, feeds: ['gujarat'], baseValue: 24, color: '#9e416e' },
+  samarkand:  { name: 'Transoxiana & Oxus', x: 615, y: 145, feeds: ['khorasan', 'persia'], baseValue: 26, color: '#664f94' },
+  khorasan:   { name: 'Khorasan & Kabul', x: 565, y: 290, feeds: ['indus', 'persia'], baseValue: 28, color: '#8f4c6e' },
+  persia:     { name: 'Persia & Hormuz', x: 275, y: 425, feeds: ['gujarat'], baseValue: 30, color: '#2b66a1' },
+  gujarat:    { name: 'Gujarat & Makran', x: 840, y: 680, feeds: [], baseValue: 28, color: '#d99e36' },
+  indus:      { name: 'Indus-Doab', x: 900, y: 445, feeds: ['gujarat'], baseValue: 24, color: '#3b8c6e' },
+  bengal:     { name: 'Bengal Delta', x: 1355, y: 675, feeds: ['coromandel'], baseValue: 28, color: '#2b7a9e' },
+  coromandel: { name: 'Coromandel', x: 1085, y: 1065, feeds: ['malabar'], baseValue: 26, color: '#c45b2c' },
+  malabar:    { name: 'Malabar Coast', x: 950, y: 1030, feeds: ['gujarat'], baseValue: 24, color: '#9e416e' },
+  irrawaddy:  { name: 'Irrawaddy & Pegu', x: 1575, y: 815, feeds: ['bengal'], baseValue: 25, color: '#c48321' },
+  lhasa:      { name: 'Lhasa & Tibet', x: 1355, y: 435, feeds: ['bengal', 'indus'], baseValue: 22, color: '#8f3858' },
 };
 
 export const RELIGION_COLORS = {
   Shaiva:    '#d9772b',
   Vaishnava: '#e0b648',
   Buddhist:  '#b8463c',
+  Vajrayana: '#8f3858',
   Jain:      '#e6d9be',
   Sunni:     '#2f825e',
   Ismaili:   '#38a196',
@@ -70,6 +80,8 @@ export const CULTURE_COLORS = {
   Punjabi: '#337559', Sindhi: '#8a9145', Kashmiri: '#4d7c9c', Bengali: '#39609e',
   Odia: '#c95324', Assamese: '#395a7d', Sinhalese: '#9c752b', Himalayan: '#9c4c4f',
   Afghan: '#a84532', Persian: '#2b66a1', Baloch: '#807043',
+  Burmese: '#c48321', Mon: '#378756', Thai: '#bd5772', Shan: '#58783e', Tibetan: '#7b68a6',
+  Turkic: '#664f94', Azeri: '#487e52',
 };
 
 // 5 Medieval Buildings (EU4-inspired province slots)
@@ -337,6 +349,7 @@ export const GENERAL_NAMES = [
   'Jayachandra', 'Someswara', 'Arjun', 'Baladeva', 'Gajendra', 'Harishchandra', 'Kirtivarman',
   'Mahendra', 'Raghunath', 'Rudradeva', 'Shankara', 'Udayaditya', 'Mahmud', 'Sabuktigin', 'Bakhtiyar',
   'Malik Kafur', 'Nasir', 'Ghiyas', 'Alap', 'Qutb', 'Veera', 'Ballala', 'Chodaganga', 'Maravarman',
+  'Sanjar', 'Barkiyaruk', 'Atsiz', 'Arslan Khan', 'Chavli', 'Aq Sunqur', 'Hassan', 'Tughril',
 ];
 
 export const ARMY_NAMES = [

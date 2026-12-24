@@ -34,8 +34,8 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
-<title>Mandala 1100 v1.1 — India, Pakistan & Afghanistan (4X Strategy)</title>
-<meta name="description" content="Turn-based medieval 4X grand strategy game set in 1100-1200 CE across 800 provinces of India, Pakistan, Afghanistan, and Sri Lanka. Zero setup — click and play."/>
+<title>Mandala 1100 v1.3 — Persia, Transoxiana, India, Tibet, Burma &amp; Lanna (4X Strategy)</title>
+<meta name="description" content="Turn-based medieval 4X grand strategy game set in 1100-1200 CE across 1,420 provinces from Persia and Transoxiana to India, Tibet, Burma, Lanna, and Sri Lanka. Zero setup — click and play."/>
 <style>
 ${css}
 </style>
@@ -58,7 +58,7 @@ const outDir = path.join(root, 'dist');
 fs.mkdirSync(outDir, { recursive: true });
 const outFile = path.join(outDir, 'mandala_1100.html');
 const indexFile = path.join(outDir, 'index.html');
-const homeFile = '/home/antigravity/Mandala_1100_v1.1.html';
+const homeFile = '/home/antigravity/Mandala_1100_v1.3.html';
 fs.writeFileSync(outFile, html);
 fs.writeFileSync(indexFile, html);
 fs.writeFileSync(homeFile, html);

@@ -2,7 +2,7 @@
 // MANDALA 1100 — Turn Simulation, Diplomacy Actions, Sieges, Events & AI
 // ---------------------------------------------------------------------------
 import {
-  BUILDINGS, HISTORICAL_EVENTS, RANDOM_EVENTS, SEASONS, TECHS, TERRAIN_INFO,
+  BUILDINGS, EMPIRE_OVEREXT_THRESHOLD, GENERAL_NAMES, HISTORICAL_EVENTS, RANDOM_EVENTS, SEASONS, TECHS, TERRAIN_INFO,
   UNIT_ORDER, UNIT_TYPES,
 } from './constants.js';
 import {
@@ -10,7 +10,7 @@ import {
 } from './battle.js';
 import {
   areEnemies, calcEconomy, checkVictory, clamp, computeTradeNodes,
-  emptyUnits, getActiveWarBetween, getDateLabel, getKingdomBonuses,
+  emptyUnits, getActiveWarBetween, getDateLabel, getEmpireOverextension, getKingdomBonuses,
   getKingdomProvinces, getNeighbors, makeGeneral, pick, totalSoldiers,
 } from './state.js';
 
@@ -537,11 +537,13 @@ export function endTurn(state) {
 
   // 1. Advance date
   state.turn++;
+  let isNewYear = false;
   if (state.turnsPerYear === 4) {
     state.seasonIdx = (state.seasonIdx + 1) % 4;
-    if (state.seasonIdx === 0) state.year++;
+    if (state.seasonIdx === 0) { state.year++; isNewYear = true; }
   } else {
     state.year++;
+    isNewYear = true;
     state.seasonIdx = (state.year % 2 === 0) ? 0 : 2;
   }
 
@@ -666,11 +668,16 @@ export function endTurn(state) {
     if (totalSoldiers(a.units) < 80) state.armies = state.armies.filter(x => x.id !== a.id);
   }
 
+  // 4b. Dynamic Succession & Disloyal Governor Check (yearly; crises strike empires > 250 provs!)
+  if (isNewYear) {
+    tickSuccessionAndGovernors(state);
+  }
+
   // 5. Run Smart AI Kingdoms
   runAITurns(state);
 
   // 6. Check Historical & Random Events for Player
-  maybeTriggerEvent(state);
+  if (!state.pendingEvent) maybeTriggerEvent(state);
 
   // 7. Check Victory / 1200 CE End
   state.victory = checkVictory(state);
@@ -820,6 +827,242 @@ function maybeTriggerEvent(state) {
   }
 }
 
+const SATRAP_COLORS = ['#9c3f59', '#4a7a96', '#b87630', '#5a824f', '#7e4c8f', '#b04e3c', '#3d8a82', '#9e8438'];
+
+export function spawnBreakawayEmirate(state, parentK, clusterSize = 4, reason = 'Disloyal Governor') {
+  if (!parentK || !parentK.alive) return null;
+  const owned = getKingdomProvinces(state, parentK.id);
+  const cap = state.provinces[parentK.capital];
+  if (owned.length <= clusterSize + 3 || !cap) return null;
+
+  // Choose farthest non-capital province owned & controlled by parentK as breakaway seat
+  const candidates = owned.filter(p => p.id !== parentK.capital && p.controller === parentK.id)
+    .sort((a, b) => Math.hypot(b.x - cap.x, b.y - cap.y) - Math.hypot(a.x - cap.x, a.y - cap.y));
+  if (candidates.length === 0) return null;
+  const seed = candidates[0];
+
+  // Collect contiguous frontier cluster via BFS (never touching capital)
+  const cluster = [seed];
+  const seen = new Set([seed.id]);
+  const q = [seed];
+  while (q.length && cluster.length < clusterSize) {
+    const cur = q.shift();
+    for (const adjId of cur.adj) {
+      if (seen.has(adjId) || adjId === parentK.capital) continue;
+      const np = state.provinces[adjId];
+      if (!np || np.owner !== parentK.id) continue;
+      seen.add(adjId);
+      cluster.push(np);
+      q.push(np);
+      if (cluster.length >= clusterSize) break;
+    }
+  }
+  if (cluster.length < 2) return null;
+
+  state.nextSatrapId = (state.nextSatrapId || 1) + 1;
+  const sid = `satrap_${state.nextSatrapId}`;
+  const isIslamic = seed.rel === 'Sunni' || seed.rel === 'Ismaili';
+  const title = isIslamic ? 'Atabeg' : (seed.rel === 'Vajrayana' ? 'Gyalpo' : 'Raja');
+  const label = isIslamic ? `Emirate of ${seed.name}` : `${seed.name} Satrapy`;
+  const ruler = pick(GENERAL_NAMES);
+  const color = SATRAP_COLORS[state.nextSatrapId % SATRAP_COLORS.length];
+
+  state.kingdoms[sid] = {
+    id: sid,
+    name: label.slice(0, 28),
+    ruler,
+    title,
+    color,
+    emblem: isIslamic ? 'crescent' : (seed.rel === 'Buddhist' || seed.rel === 'Vajrayana' ? 'lotus' : 'sword'),
+    gov: isIslamic ? 'sultanate' : 'mandala',
+    govLabel: 'Breakaway Satrapy',
+    rel: seed.rel,
+    cul: seed.cul,
+    desc: `Forged during a ${reason.toLowerCase()} in ${parentK.name}, seizing the frontier around ${seed.name}.`,
+    bonusLabel: 'Frontier Revolt',
+    capital: seed.id,
+    admRuler: 4, dipRuler: 4, milRuler: 5,
+    gold: 160 + cluster.length * 14,
+    manpower: 1800 + cluster.length * 360,
+    adm: 90, dip: 90, mil: 110,
+    stab: 1, prestige: 18, taxRate: 'normal',
+    tech: { adm: parentK.tech.adm, dip: parentK.tech.dip, mil: parentK.tech.mil },
+    loans: 0, vassalOf: null, alive: true,
+    claims: {}, truces: {}, relations: {}, allies: {}, marriages: {}, ae: 0,
+    rulerAge: 32, reignYears: 1, govDisloyalty: 0, lastSuccessionYear: state.year,
+    isPlayer: false, isCustom: false,
+  };
+
+  for (const p of cluster) {
+    p.owner = sid;
+    p.controller = sid;
+    p.core[sid] = true;
+    p.autonomy = 12;
+    p.unrest = 0;
+    p.isCapital = (p.id === seed.id);
+    p.siege = null;
+    parentK.claims[p.id] = true;
+  }
+  seed.fort = Math.max(seed.fort, 1);
+  seed.buildings.fort = seed.fort;
+
+  // Initialize mutual relations and place them at war
+  for (const other of Object.values(state.kingdoms)) {
+    if (other.id === sid) continue;
+    state.kingdoms[sid].relations[other.id] = other.id === parentK.id ? -85 : (other.rel === seed.rel ? 15 : -10);
+    other.relations[sid] = other.id === parentK.id ? -85 : (other.rel === seed.rel ? 15 : -10);
+  }
+
+  const u = emptyUnits();
+  u.spear = 2 * UNIT_TYPES.spear.size;
+  u.sword = 1 * UNIT_TYPES.sword.size;
+  u.archer = 1 * UNIT_TYPES.archer.size;
+  u.lcab = 1 * UNIT_TYPES.lcab.size;
+  state.armies.push({
+    id: state.nextArmyId++,
+    owner: sid,
+    name: `${seed.name} Guard`,
+    provId: seed.id,
+    units: u, morale: 95, movesLeft: 2, maxMoves: 3, stance: 'march',
+    general: makeGeneral(ruler, 2), acted: false,
+  });
+
+  state.wars.push({
+    id: state.nextWarId++,
+    attackers: [sid],
+    defenders: [parentK.id],
+    cb: 'Rebellion',
+    startTurn: state.turn,
+    score: 0,
+    battles: 0,
+  });
+
+  addLog(state, `SECESSION! ${reason}: ${title} ${ruler} breaks away from ${parentK.name}, founding ${label} (${cluster.length} provs)!`, 'warn');
+  return state.kingdoms[sid];
+}
+
+export function pacifyGovernors(state, kid, method = 'gold') {
+  const k = state.kingdoms[kid];
+  if (!k || !k.alive) return { ok: false, msg: 'Invalid realm.' };
+  const provCount = getKingdomProvinces(state, kid).length;
+  const overext = getEmpireOverextension(provCount);
+  if (overext <= 0 && (k.govDisloyalty || 0) <= 0) {
+    return { ok: false, msg: `Governors are fully loyal (crisis applies above ${EMPIRE_OVEREXT_THRESHOLD} provs).` };
+  }
+  if (method === 'gold') {
+    const cost = 90 + Math.round(overext * 0.6);
+    if (k.gold < cost) return { ok: false, msg: `Need ${cost}g to dispatch robes & stipends.` };
+    k.gold -= cost;
+    k.govDisloyalty = Math.max(0, (k.govDisloyalty || 0) - 28);
+    for (const p of state.provinces) {
+      if (p.owner === kid) p.unrest = Math.max(0, p.unrest - 5);
+    }
+    addLog(state, `${k.name} granted imperial stipends to regional governors (-28% Disloyalty).`, 'royal');
+    return { ok: true, msg: `Dispatched stipends (-${cost}g, -28% Disloyalty).` };
+  }
+  if (k.adm < 65) return { ok: false, msg: 'Need 65 ADM to rotate satraps & audit the divan.' };
+  k.adm -= 65;
+  k.govDisloyalty = Math.max(0, (k.govDisloyalty || 0) - 24);
+  for (const p of state.provinces) {
+    if (p.owner === kid) p.autonomy = Math.max(0, p.autonomy - 4);
+  }
+  addLog(state, `${k.name} rotated provincial governors & audited the divan (-24% Disloyalty).`, 'royal');
+  return { ok: true, msg: 'Rotated governors (-65 ADM, -24% Disloyalty).' };
+}
+
+function tickSuccessionAndGovernors(state) {
+  for (const k of Object.values(state.kingdoms)) {
+    if (!k.alive) continue;
+    k.rulerAge = (k.rulerAge || 32) + 1;
+    k.reignYears = (k.reignYears || 1) + 1;
+    const owned = getKingdomProvinces(state, k.id);
+    const overext = getEmpireOverextension(owned.length);
+
+    // 1. Disloyal Governor Accumulation (empires > 250 provinces)
+    if (overext > 0) {
+      let drift = 2.0 + Math.min(8, overext * 0.045);
+      drift += k.stab < 0 ? Math.abs(k.stab) * 2.5 : -k.stab * 0.6;
+      if (k.taxRate === 'high') drift += 3.5;
+      else if (k.taxRate === 'low') drift -= 1.5;
+      if ((k.tech.adm || 0) >= 4) drift -= 1.4;
+      if ((k.tech.adm || 0) >= 6) drift -= 1.4;
+      k.govDisloyalty = clamp((k.govDisloyalty || 0) + Math.max(0.5, drift), 0, 100);
+
+      // Mild unrest creep in distant frontier when disloyalty rises
+      if (k.govDisloyalty >= 45 && state.provinces[k.capital]) {
+        const cap = state.provinces[k.capital];
+        for (const p of owned) {
+          if (Math.hypot(p.x - cap.x, p.y - cap.y) > 220) {
+            p.unrest = clamp(p.unrest + 0.9, 0, 100);
+          }
+        }
+      }
+
+      // Auto-revolt when disloyalty hits critical level
+      if (k.govDisloyalty >= 88) {
+        const size = clamp(3 + Math.floor(overext / 55), 3, 7);
+        spawnBreakawayEmirate(state, k, size, 'Governor Revolt');
+        k.govDisloyalty = Math.max(15, k.govDisloyalty - 45);
+      }
+    } else {
+      k.govDisloyalty = Math.max(0, (k.govDisloyalty || 0) - 5);
+    }
+
+    // 2. Dynamic Succession Check
+    const deathChance = k.rulerAge < 52 ? 0 : (k.rulerAge >= 72 ? 1 : (k.rulerAge - 50) * 0.045);
+    if (deathChance > 0 && Math.random() < deathChance) {
+      const heir = pick(GENERAL_NAMES);
+      const oldRuler = k.ruler;
+      k.lastSuccessionYear = state.year;
+      k.rulerAge = Math.floor(20 + Math.random() * 14);
+      k.reignYears = 1;
+      k.admRuler = clamp(Math.floor(2 + Math.random() * 5), 2, 6);
+      k.dipRuler = clamp(Math.floor(2 + Math.random() * 5), 2, 6);
+      k.milRuler = clamp(Math.floor(2 + Math.random() * 5), 2, 6);
+
+      if (k.id === state.playerId && !state.pendingEvent) {
+        k.ruler = heir;
+        if (overext > 0) {
+          const bribe = 120 + Math.round(overext * 0.9);
+          const secede = clamp(3 + Math.floor(overext / 65), 3, 6);
+          state.pendingEvent = {
+            id: `succ_crisis_${state.year}`,
+            isHistorical: true,
+            title: 'Imperial Succession Crisis',
+            text: `${k.title} ${oldRuler} has passed! With ${owned.length} provinces straining the realm beyond ${EMPIRE_OVEREXT_THRESHOLD}, distant amirs and satraps challenge the accession of ${heir}.`,
+            options: [
+              { label: `Crown ${heir} & accept frontier loss (-1 Stab, +12% Disloyalty, ${secede} provs secede)`, effect: { stab: -1, govDisloyalty: 12, secedeCount: secede } },
+              { label: `Pay accession donatives to the amirs (-${bribe}g, -12% Disloyalty, +6 Prestige)`, effect: { gold: -bribe, govDisloyalty: -12, prestige: 6 } },
+              { label: `Empower imperial regents (-60 ADM, -40 DIP, -18% Disloyalty, capital revolt)`, effect: { adm: -60, dip: -40, govDisloyalty: -18, spawnRebels: true } },
+            ],
+          };
+        } else {
+          state.pendingEvent = {
+            id: `succ_${state.year}`,
+            isHistorical: true,
+            title: 'Royal Succession',
+            text: `${k.title} ${oldRuler} has passed after a storied reign. ${heir} ascends the throne of ${k.name}.`,
+            options: [
+              { label: 'Hold a grand coronation durbar (-40g, +10 Prestige, +15 ADM)', effect: { gold: -40, prestige: 10, adm: 15 } },
+              { label: 'Confirm old court grants (+25 DIP, -2 Unrest)', effect: { dip: 25, unrest: -2 } },
+            ],
+          };
+        }
+        addLog(state, `SUCCESSION: ${k.title} ${oldRuler} died; ${heir} claims the throne of ${k.name}.`, 'royal');
+      } else {
+        k.ruler = heir;
+        if (overext > 0) {
+          k.stab = clamp(k.stab - 1, -3, 3);
+          k.govDisloyalty = clamp((k.govDisloyalty || 0) + 18, 0, 100);
+          if (Math.random() < 0.5) {
+            spawnBreakawayEmirate(state, k, clamp(3 + Math.floor(overext / 60), 3, 6), 'Succession Crisis');
+          }
+        }
+      }
+    }
+  }
+}
+
 export function resolveEventChoice(state, optionIdx) {
   const ev = state.pendingEvent;
   if (!ev) return;
@@ -833,9 +1076,32 @@ export function resolveEventChoice(state, optionIdx) {
   if (ef.mil) k.mil = clamp(k.mil + ef.mil, 0, 999);
   if (ef.prestige) k.prestige = clamp(k.prestige + ef.prestige, 0, 100);
   if (ef.stab) k.stab = clamp(k.stab + ef.stab, -3, 3);
+  if (ef.govDisloyalty) k.govDisloyalty = clamp((k.govDisloyalty || 0) + ef.govDisloyalty, 0, 100);
   if (ef.unrest) {
     for (const p of state.provinces) {
       if (p.owner === k.id) p.unrest = clamp(p.unrest + ef.unrest, 0, 100);
+    }
+  }
+  if (ef.secedeCount) {
+    spawnBreakawayEmirate(state, k, ef.secedeCount, 'Succession Crisis');
+  }
+  if (ef.spawnRebels) {
+    const owned = getKingdomProvinces(state, k.id).filter(p => p.id !== k.capital);
+    const rp = owned[Math.floor(owned.length / 2)] || state.provinces[k.capital];
+    if (rp) {
+      const rUnits = emptyUnits();
+      rUnits.spear = 2 * UNIT_TYPES.spear.size;
+      rUnits.sword = 2 * UNIT_TYPES.sword.size;
+      rUnits.lcab = 1 * UNIT_TYPES.lcab.size;
+      state.armies.push({
+        id: state.nextArmyId++,
+        owner: 'rebels',
+        name: 'Pretender Host',
+        provId: rp.id,
+        units: rUnits, morale: 85, movesLeft: 1, maxMoves: 2, stance: 'march',
+        general: makeGeneral('Pretender', 2), acted: false,
+      });
+      addLog(state, `PRETENDER REVOLT! Rebel host gathers at ${rp.name}!`, 'warn');
     }
   }
   addLog(state, `${ev.title}: ${opt.label}`, 'royal');

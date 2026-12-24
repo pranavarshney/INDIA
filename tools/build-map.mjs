@@ -2,16 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // ---------------------------------------------------------------------------
-// 1. GEOGRAPHIC PROJECTION (Equirectangular cos(23 deg)) — v1.1
-//    Lon: 60.2 .. 97.6, Lat: 5.5 .. 38.8 -> Map space: 1200 x ~1160
-//    Includes India + Full Pakistan + Full Afghanistan + Sri Lanka
+// 1. GEOGRAPHIC PROJECTION (Equirectangular cos(24.75 deg)) — v1.3
+//    Lon: 44.0 .. 105.5, Lat: 5.5 .. 44.0 -> Map space: 1850 x ~1275
+//    Includes Persia + Transoxiana + Khwarazm + Afghanistan + Pakistan +
+//    India + Tibet + Burma + Lanna + Sri Lanka
 // ---------------------------------------------------------------------------
-const LON_MIN = 60.2, LON_MAX = 97.6;
-const LAT_MIN = 5.5, LAT_MAX = 38.8;
-const COS_MID = Math.cos(23 * Math.PI / 180); // ~0.9205
-const MAP_W = 1200;
+const LON_MIN = 44.0, LON_MAX = 105.5;
+const LAT_MIN = 5.5, LAT_MAX = 44.0;
+const COS_MID = Math.cos(24.75 * Math.PI / 180); // ~0.9081
+const MAP_W = 1850;
 const SCALE = MAP_W / ((LON_MAX - LON_MIN) * COS_MID);
-const MAP_H = Math.round((LAT_MAX - LAT_MIN) * SCALE); // ~1161
+const MAP_H = Math.round((LAT_MAX - LAT_MIN) * SCALE); // ~1275
 
 export function project([lon, lat]) {
   const x = (lon - LON_MIN) * COS_MID * SCALE;
@@ -20,10 +21,11 @@ export function project([lon, lat]) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. ACCURATE 1100 CE SOUTH ASIA + AFGHANISTAN BORDER (lon, lat)
-//    Clockwise from Iran/Makran border -> Indus Delta -> Gujarat -> Konkan
-//    -> Malabar -> Kanyakumari -> Coromandel -> Bengal -> Assam -> Himalayas
-//    -> Karakoram -> Wakhan Corridor -> Amu Darya -> Herat -> Sistan -> Makran
+// 2. ACCURATE 1100 CE PERSIA + TRANSOXIANA + SOUTH ASIA + TIBET + BURMA + LANNA
+//    Clockwise from Makran -> Indus -> Gujarat -> Malabar -> Coromandel ->
+//    Bengal -> Arakan -> Irrawaddy -> Tenasserim -> Lanna -> Shan -> Tibet ->
+//    Pamirs -> Fergana/Syr Darya -> Aral/Khwarazm -> Caspian -> Azerbaijan ->
+//    Zagros/Tigris-Euphrates -> Persian Gulf -> Hormuz -> Iranian Makran
 // ---------------------------------------------------------------------------
 const MAINLAND_LL = [
   // Makran Coast (Jiwani -> Gwadar -> Pasni -> Ormara -> Lasbela -> Karachi/Indus Delta)
@@ -53,32 +55,53 @@ const MAINLAND_LL = [
   // Northern Circars & Odisha coast
   [82.68, 17.2], [83.35, 17.72], [84.1, 18.28], [84.95, 18.92], [85.38, 19.62],
   [85.95, 19.8], [86.58, 20.22], [86.95, 20.78], [87.05, 21.4], [87.62, 21.62],
-  // Sundarbans / Bengal Delta
+  // Sundarbans / Bengal Delta -> Chittagong
   [88.25, 21.55], [88.95, 21.62], [89.65, 21.75], [90.28, 21.95], [90.82, 22.15],
-  [91.32, 22.72], [91.85, 22.42], [92.18, 21.78],
-  // Chittagong / Arakan & Northeast India border
-  [92.42, 21.4], [92.65, 22.05], [93.02, 22.85], [93.25, 23.65], [93.88, 24.3],
-  [94.45, 24.85], [94.75, 25.65], [95.2, 26.35], [95.95, 26.85], [96.65, 27.15],
-  [97.18, 27.65], [97.35, 28.25], [96.65, 28.9], [95.9, 29.2], [95.0, 29.15],
-  // Arunachal / Bhutan / Sikkim / Nepal Himalaya frontier
-  [94.1, 28.9], [93.2, 28.45], [92.35, 28.05], [91.5, 27.95], [90.5, 27.95],
-  [89.5, 27.85], [88.88, 27.3], [88.78, 27.88], [88.25, 27.95], [87.6, 27.75],
-  [86.75, 27.92], [85.8, 28.25], [84.7, 28.55], [83.6, 28.95], [82.6, 29.45],
-  [81.7, 29.92], [80.95, 30.25], [80.15, 30.55],
-  // Uttarakhand / Himachal / Ladakh / Karakoram
-  [79.55, 31.05], [78.95, 31.48], [78.55, 32.15], [79.05, 32.85], [78.85, 33.6],
-  [78.25, 34.45], [77.55, 35.1], [76.55, 35.7], [75.45, 36.2], [74.85, 36.95],
-  // Wakhan Corridor & Pamirs (Badakhshan northeast tip!)
-  [74.7, 37.3], [73.6, 37.35], [72.55, 37.05], [71.75, 36.85],
-  [71.48, 37.55], [70.85, 38.45], [70.15, 37.9], [69.42, 37.18],
-  // Amu Darya / Northern Afghanistan frontier (Tajikistan / Uzbekistan / Turkmenistan)
-  [68.45, 37.05], [67.35, 37.22], [66.25, 37.32], [65.35, 37.05], [64.45, 36.35],
-  [63.22, 35.9], [62.25, 35.25], [61.28, 35.62],
-  // Western Afghanistan (Herat -> Farah -> Sistan / Zaranj)
-  [60.58, 34.55], [60.62, 33.65], [60.55, 32.55], [60.95, 31.55], [61.55, 31.02],
-  [60.9, 29.85],
-  // Balochistan / Iran border back to Makran coast
-  [61.65, 29.2], [62.55, 28.2], [62.82, 27.35], [62.35, 26.65], [61.75, 25.95]
+  [91.32, 22.72], [91.85, 22.42], [92.18, 21.78], [92.35, 21.25],
+  // Arakan Coast (Cox's Bazar -> Sittwe -> Ramree -> Sandoway -> Cape Negrais)
+  [92.55, 20.65], [92.95, 20.08], [93.45, 19.48], [93.88, 18.78], [94.25, 17.85],
+  [94.28, 16.82], [94.25, 16.02],
+  // Irrawaddy Delta -> Gulf of Martaban -> Pegu/Thaton
+  [94.75, 15.78], [95.45, 15.72], [96.18, 16.05], [96.68, 16.65], [97.12, 17.02],
+  [97.52, 16.58],
+  // Tenasserim Coast (Moulmein -> Ye -> Tavoy -> Mergui -> Kra/Kawthaung)
+  [97.62, 15.65], [97.82, 14.78], [98.18, 13.95], [98.48, 12.92], [98.65, 11.95],
+  [98.62, 10.95], [98.58, 10.05], [99.12, 9.95],
+  // Tenasserim eastern flank -> Lanna / Northern Siam (Haripunjaya)
+  [99.45, 11.2], [99.32, 12.6], [99.05, 13.95], [99.65, 14.7], [100.65, 14.9],
+  [101.65, 15.35], [102.35, 16.25], [102.6, 17.55], [102.15, 18.95],
+  // Upper Mekong / Lanna -> Shan Plateau -> Kachin / Yunnan Frontier
+  [101.55, 19.85], [101.75, 20.95], [102.2, 21.85], [101.65, 22.85],
+  [100.8, 23.75], [99.95, 24.85], [99.35, 26.05], [98.95, 27.25], [98.7, 28.45],
+  // Eastern Tibet (Kham border, within LON_MAX = 105.5)
+  [99.5, 29.2], [101.2, 29.9], [102.8, 30.8], [104.2, 31.8], [104.55, 33.1],
+  [103.6, 34.2], [102.1, 34.95],
+  // Northern Tibetan Plateau (Kunlun / Changtang -> Aksai Chin -> Karakoram)
+  [99.8, 35.45], [97.2, 35.72], [94.4, 35.88], [91.5, 35.92], [88.6, 35.85],
+  [85.8, 35.72], [83.2, 35.58], [80.8, 35.45], [78.85, 35.25], [77.55, 35.15],
+  [76.55, 35.7], [75.45, 36.2], [74.85, 36.95],
+  // Pamirs -> Alay -> Fergana Valley -> Syr Darya (Transoxiana northern frontier)
+  [74.65, 37.45], [73.95, 38.35], [74.35, 39.65], [73.85, 41.05], [72.65, 41.85],
+  [71.15, 42.3], [69.45, 42.65], [68.1, 43.25],
+  // Kyzylkum / Lower Syr Darya -> Aral Sea south shore -> Khwarazm plateau
+  [66.2, 43.75], [63.8, 43.55], [61.6, 43.3], [60.2, 42.85], [58.9, 43.35],
+  [57.5, 43.55], [55.9, 42.9], [54.6, 42.2],
+  // Eastern Caspian Sea shore (Mangyshlak -> Kara-Bogaz -> Gorgan)
+  [53.85, 41.25], [53.4, 40.35], [53.75, 39.35], [54.1, 38.35], [53.85, 37.35],
+  [53.35, 36.78],
+  // Southern Caspian Sea shore (Mazandaran -> Gilan -> Talesh -> Baku/Shirvan)
+  [52.15, 36.68], [50.95, 36.65], [49.9, 37.05], [49.15, 37.85], [48.85, 38.85],
+  [49.05, 39.65], [49.75, 40.4], [48.85, 41.2],
+  // Caucasus & Azerbaijan northern / western frontier
+  [47.2, 41.4], [45.65, 41.1], [44.45, 40.6], [44.32, 39.6], [44.45, 38.45],
+  [44.65, 37.3], [45.1, 36.2],
+  // Western Iran / Zagros / Tigris-Euphrates edge to Shatt al-Arab
+  [45.65, 35.1], [45.55, 33.9], [46.3, 32.8], [47.3, 31.8], [47.95, 30.8], [48.45, 30.0],
+  // Northern Persian Gulf coast (Abadan -> Bushehr -> Siraf -> Strait of Hormuz)
+  [49.25, 30.1], [50.15, 29.85], [50.85, 28.95], [51.55, 27.95], [52.35, 27.6],
+  [53.45, 27.08], [54.65, 26.62], [55.7, 26.92], [56.3, 27.12],
+  // Iranian Makran coast back to Jiwani
+  [57.05, 26.65], [57.45, 25.85], [58.35, 25.65], [59.35, 25.45], [60.6, 25.28],
 ];
 
 const LANKA_LL = [
@@ -91,7 +114,7 @@ const MAINLAND_POLY = MAINLAND_LL.map(project);
 const LANKA_POLY = LANKA_LL.map(project);
 
 // ---------------------------------------------------------------------------
-// 3. MAJOR RIVERS (lon, lat) — India + Pakistan + Afghanistan
+// 3. MAJOR RIVERS (lon, lat) — Persia + Transoxiana + South Asia + Tibet + SE Asia
 // ---------------------------------------------------------------------------
 const RIVERS_LL = {
   // India & Pakistan Core
@@ -117,11 +140,21 @@ const RIVERS_LL = {
   Vaigai: [[77.4, 9.7], [78.1, 9.9], [78.9, 9.4]],
   Betwa: [[77.6, 23.1], [78.2, 24.4], [78.7, 25.4], [79.8, 25.9], [80.2, 25.9]],
   Kosi: [[87.1, 26.8], [86.8, 26.0], [87.2, 25.4]],
+  // Afghanistan, Transoxiana & Khwarazm Rivers
+  AmuDarya: [[73.5, 37.0], [71.8, 36.8], [71.1, 37.6], [70.4, 38.0], [69.4, 37.1], [67.8, 37.1], [66.5, 37.2], [65.3, 37.0], [64.0, 38.3], [62.8, 39.2], [61.6, 40.3], [60.5, 41.3], [59.7, 42.1], [59.2, 42.9]],
+  SyrDarya: [[73.2, 40.9], [71.7, 40.6], [70.4, 40.3], [69.4, 40.2], [68.8, 41.0], [68.1, 42.0], [66.8, 42.6], [65.2, 43.1], [63.5, 43.4], [61.9, 43.4]],
+  Zarafshan: [[69.8, 39.4], [68.4, 39.5], [67.0, 39.65], [65.8, 39.8], [64.4, 39.77], [63.6, 39.4]],
+  Murghab: [[64.2, 35.4], [63.3, 36.1], [62.5, 36.9], [61.8, 37.6], [61.5, 38.1]],
+  // Persia & Azerbaijan Rivers
+  TigrisEdge: [[45.4, 34.4], [45.9, 33.4], [46.6, 32.4], [47.3, 31.5], [47.9, 30.8], [48.5, 30.0]],
+  Karun: [[50.6, 32.1], [49.7, 31.8], [48.9, 31.3], [48.6, 30.5], [48.4, 30.0]],
+  SefidRud: [[47.4, 36.2], [48.2, 36.5], [49.1, 36.7], [49.6, 37.2], [49.9, 37.4]],
+  ZayandehRud: [[50.2, 32.6], [51.1, 32.6], [51.67, 32.65], [52.5, 32.5]],
+  Aras: [[44.6, 39.7], [45.6, 39.2], [46.7, 38.9], [47.8, 39.4], [48.9, 39.8]],
   // Afghanistan & Balochistan / Khyber Rivers
-  AmuDarya: [[73.5, 37.0], [71.8, 36.8], [71.1, 37.6], [70.4, 38.0], [69.4, 37.1], [67.8, 37.1], [66.5, 37.2], [65.3, 37.0]],
   Helmand: [[68.1, 34.4], [66.5, 33.4], [65.1, 32.3], [64.3, 31.6], [64.0, 30.8], [63.2, 30.4], [62.2, 30.3], [61.8, 30.9]],
   Arghandab: [[67.6, 33.1], [66.4, 32.3], [65.5, 31.6], [64.3, 31.5]],
-  HariRud: [[66.5, 34.5], [64.8, 34.4], [63.2, 34.3], [62.1, 34.3], [61.1, 34.7], [61.2, 35.5]],
+  HariRud: [[66.5, 34.5], [64.8, 34.4], [63.2, 34.3], [62.1, 34.3], [61.1, 34.7], [61.2, 35.5], [61.1, 36.5]],
   Kabul: [[69.0, 34.5], [70.1, 34.4], [70.5, 34.4], [71.3, 34.1], [72.2, 33.9]],
   Kunduz: [[67.8, 34.8], [68.4, 35.6], [68.8, 36.4], [68.9, 37.0]],
   Kokcha: [[70.9, 36.3], [70.6, 37.1], [69.5, 37.1]],
@@ -129,6 +162,12 @@ const RIVERS_LL = {
   Kurram: [[69.4, 33.9], [70.2, 33.6], [70.7, 32.9], [71.3, 32.5]],
   Gomal: [[68.8, 32.5], [69.6, 32.0], [70.4, 31.9], [70.9, 31.6]],
   Dasht: [[63.8, 26.2], [62.8, 25.8], [62.0, 25.3]],
+  // v1.2 Tibet, Burma & Lanna Rivers
+  YarlungTsangpo: [[81.6, 30.8], [83.2, 29.8], [85.2, 29.3], [87.2, 29.2], [88.9, 29.3], [90.7, 29.3], [92.5, 29.1], [94.3, 29.5], [95.2, 29.6], [95.9, 29.0]],
+  Irrawaddy: [[97.4, 27.4], [97.4, 25.4], [97.2, 24.2], [96.1, 22.8], [96.05, 21.95], [94.88, 21.17], [95.2, 19.7], [95.22, 18.8], [95.48, 17.6], [95.52, 16.05]],
+  Chindwin: [[96.2, 26.5], [95.3, 25.5], [94.88, 24.85], [94.45, 23.85], [94.3, 23.18], [95.12, 22.1], [95.22, 21.45]],
+  Salween: [[94.8, 32.2], [96.8, 31.0], [98.2, 29.6], [98.8, 27.9], [98.8, 25.6], [98.65, 23.1], [97.9, 20.6], [97.62, 18.3], [97.62, 16.5]],
+  Ping: [[99.0, 19.6], [98.98, 18.79], [99.0, 18.58], [99.12, 17.2], [99.5, 16.2], [100.1, 15.65]],
 };
 
 // ---------------------------------------------------------------------------
@@ -148,7 +187,7 @@ export const KINGDOMS = [
   { id: 'kalachuri', name: 'Kalachuri of Tripuri', ruler: 'Yashahkarna', title: 'Maharaja', color: '#7a4d32', gov: 'Feudal Mandala', rel: 'Shaiva', cul: 'Hindustani', capitalHint: 'Tripuri', bonus: 'Iron & Infantry', adm: 4, dip: 3, mil: 4, desc: 'Veteran rulers of Chedi and the Narmada valley guarding Central India against northern and southern rivals.' },
   { id: 'ghaznavid', name: 'Ghaznavid Sultanate', ruler: "Mas'ud III", title: 'Sultan', color: '#337559', gov: 'Imperial Sultanate', rel: 'Sunni', cul: 'Afghan', capitalHint: 'Ghazni', bonus: 'Horse Archers & Discipline', adm: 4, dip: 4, mil: 6, desc: 'Imperial dynasty bridging Ghazni, Kabul, Kandahar, and Lahore — commanding both Afghan passes and Punjab plains.' },
   { id: 'ghurid', name: 'Ghurid Principality', ruler: "Izz al-Din Husayn", title: 'Malik', color: '#a83232', gov: 'Mountain Sultanate', rel: 'Sunni', cul: 'Persian', capitalHint: 'Firozkoh', bonus: 'Fortresses & Lancers', adm: 4, dip: 4, mil: 6, desc: 'Hardened mountain lords of Ghor in the heart of Afghanistan, poised to eclipse both Ghazni and Lahore.' },
-  { id: 'seljuk', name: 'Seljuk Khorasan', ruler: 'Ahmad Sanjar', title: 'Sultan', color: '#2b66a1', gov: 'Imperial Sultanate', rel: 'Sunni', cul: 'Persian', capitalHint: 'Herat', bonus: 'Heavy Cavalry & Trade', adm: 5, dip: 5, mil: 6, desc: 'Eastern march of the Great Seljuk Empire holding Herat, Badghis, and Balkh along the Silk Road.' },
+  { id: 'seljuk', name: 'Great Seljuk Empire', ruler: 'Barkiyaruk', title: 'Sultan', color: '#2b66a1', gov: 'Imperial Sultanate', rel: 'Sunni', cul: 'Persian', capitalHint: 'Isfahan', bonus: 'Heavy Cavalry & Trade', adm: 5, dip: 5, mil: 6, desc: 'Preeminent Islamic empire spanning Isfahan, Rayy, Nishapur, Merv, Herat, and Balkh along the Silk Road.' },
   { id: 'saffarid', name: 'Saffarid Sistan', ruler: 'Taj al-Din Nasr', title: 'Malik', color: '#c48f2a', gov: 'Desert Emirate', rel: 'Sunni', cul: 'Persian', capitalHint: 'Zaranj', bonus: 'Caravans & Desert War', adm: 4, dip: 4, mil: 4, desc: 'Ancient Persian dynasty surviving along the Helmand oasis and Hamun wetlands of Sistan.' },
   { id: 'bamiyan', name: 'Bamiyan Emirate', ruler: 'Fakhr al-Din', title: 'Malik', color: '#7d5278', gov: 'Mountain Kingdom', rel: 'Sunni', cul: 'Persian', capitalHint: 'Bamiyan', bonus: 'Silk Road Passes', adm: 4, dip: 4, mil: 4, desc: 'Lords of the high Hindu Kush valleys linking Kabul, Balkh, and Central Asian caravans.' },
   { id: 'badakhshan', name: 'Badakhshan', ruler: 'Shah Malik', title: 'Mir', color: '#38998e', gov: 'Mountain Kingdom', rel: 'Ismaili', cul: 'Persian', capitalHint: 'Faizabad', bonus: 'Lapis Mines & Passes', adm: 4, dip: 4, mil: 4, desc: 'Remote Pamir and Wakhan realm guarding fabled lapis lazuli quarries and the upper Oxus.' },
@@ -175,13 +214,46 @@ export const KINGDOMS = [
   { id: 'nepal', name: 'Thakuri Nepal', ruler: 'Harshadeva', title: 'Maharaja', color: '#9c4c4f', gov: 'Valley Kingdom', rel: 'Buddhist', cul: 'Himalayan', capitalHint: 'Kathmandu', bonus: 'Trans-Himalayan Trade', adm: 4, dip: 4, mil: 3, desc: 'High Himalayan valley linking the monasteries of Tibet with the plains of Bihar.' },
   { id: 'ladakh', name: 'Ladakh (Maryul)', ruler: 'Lha-chen', title: 'Gyalpo', color: '#859db3', gov: 'Mountain Kingdom', rel: 'Buddhist', cul: 'Himalayan', capitalHint: 'Leh', bonus: 'Alpine Defense', adm: 3, dip: 3, mil: 3, desc: 'High-altitude Buddhist kingdom commanding the snowbound passes of the upper Indus.' },
   { id: 'tripura', name: 'Twipra & Hills', ruler: 'Ratna Fa', title: 'Manikya', color: '#4d8267', gov: 'Tribal Kingdom', rel: 'Shakta', cul: 'Assamese', capitalHint: 'Udaipur', bonus: 'Jungle Ambush', adm: 3, dip: 3, mil: 4, desc: 'Independent hill principalities of Tripura, Manipur, and the eastern frontier ridges.' },
+  // --- v1.2 TIBET, BURMA & SOUTHEAST ASIA (7 New Historical 1100 CE Polities) ---
+  { id: 'pagan', name: 'Pagan Empire', ruler: 'Kyanzittha', title: 'Min', color: '#c48321', gov: 'Temple Empire', rel: 'Buddhist', cul: 'Burmese', capitalHint: 'Pagan', bonus: 'Temples & Elephants', adm: 5, dip: 5, mil: 6, desc: 'Golden age of Bagan along the Irrawaddy, unifying Upper Burma with monumental stupas and elephant hosts.' },
+  { id: 'guge', name: 'Kingdom of Guge', ruler: 'Tse-de', title: 'Gyalpo', color: '#7b68a6', gov: 'Mountain Kingdom', rel: 'Vajrayana', cul: 'Tibetan', capitalHint: 'Tsaparang', bonus: 'Alpine Defense & Gold', adm: 4, dip: 4, mil: 4, desc: 'Western Tibetan realm anchored at Tsaparang and Tholing, reviving Buddhism across the Sutlej canyon.' },
+  { id: 'utsang', name: 'Ü-Tsang (Lhasa)', ruler: 'Nyangral', title: 'Tsenpo', color: '#a3443c', gov: 'Monastic Federation', rel: 'Vajrayana', cul: 'Tibetan', capitalHint: 'Lhasa', bonus: 'Monastic ADM & Defense', adm: 5, dip: 4, mil: 4, desc: 'Sacred Tibetan heartland of Lhasa, Samye, and Shigatse commanding the Yarlung Tsangpo valley.' },
+  { id: 'arakan', name: 'Arakan (Vesali)', ruler: 'Letya Min Nan', title: 'Min', color: '#3b8285', gov: 'Coastal Monarchy', rel: 'Buddhist', cul: 'Burmese', capitalHint: 'Vesali', bonus: 'Coastal Trade & Rice', adm: 4, dip: 4, mil: 4, desc: 'Maritime kingdom sheltered behind the Arakan Yoma linking Bengal ports to the Bay of Bengal.' },
+  { id: 'mon', name: 'Mon of Pegu', ruler: 'Banya', title: 'Min', color: '#378756', gov: 'Merchant Monarchy', rel: 'Buddhist', cul: 'Mon', capitalHint: 'Pegu', bonus: 'Trade & Rice Deltas', adm: 4, dip: 5, mil: 4, desc: 'Wealthy delta cities of Pegu, Thaton, and Martaban driving Indian Ocean and Tenasserim spice commerce.' },
+  { id: 'haripunjaya', name: 'Haripunjaya (Lanna)', ruler: 'Adityaraja', title: 'Phaya', color: '#bd5772', gov: 'Valley Kingdom', rel: 'Buddhist', cul: 'Thai', capitalHint: 'Lamphun', bonus: 'River Trade & Culture', adm: 4, dip: 5, mil: 4, desc: 'Flourishing Mon-Tai realm of Lamphun and the Ping valley guarding northern Siamese crossroads.' },
+  { id: 'shan', name: 'Shan Sawbwas', ruler: 'Hkun Lu', title: 'Sawbwa', color: '#58783e', gov: 'Highland Confederacy', rel: 'Buddhist', cul: 'Shan', capitalHint: 'Hsenwi', bonus: 'Hill Defense & Silver', adm: 3, dip: 4, mil: 5, desc: 'Confederated Tai-Shan upland lordships straddling the Salween gorges, Kachin hills, and Yunnan trails.' },
+  // --- v1.3 PERSIA, KHORASAN & TRANSOXIANA (7 New Historical 1100 CE Polities) ---
+  { id: 'khwarazm', name: 'Khwarazmian Dynasty', ruler: 'Qutb al-Din Muhammad', title: 'Shah', color: '#1c8276', gov: 'Imperial Sultanate', rel: 'Sunni', cul: 'Turkic', capitalHint: 'Gurganj', bonus: 'Oxus Trade & Lancers', adm: 5, dip: 4, mil: 5, desc: 'Rising Anushteginid lords of the lower Amu Darya oasis controlling Silk Road caravans south of the Aral Sea.' },
+  { id: 'karakhanid', name: 'Kara-Khanid Khanate', ruler: 'Mahmud Arslan Khan', title: 'Khan', color: '#664f94', gov: 'Imperial Sultanate', rel: 'Sunni', cul: 'Turkic', capitalHint: 'Samarkand', bonus: 'Steppe Cavalry & Learning', adm: 4, dip: 5, mil: 5, desc: 'Western Turkic khanate ruling Samarkand, Bukhara, and Fergana across the fertile Zarafshan and Syr Darya valleys.' },
+  { id: 'kerman', name: 'Kerman Seljuks', ruler: 'Iran Shah', title: 'Malik', color: '#a65e3a', gov: 'Desert Emirate', rel: 'Sunni', cul: 'Persian', capitalHint: 'Kerman', bonus: 'Copper Mines & Caravans', adm: 4, dip: 4, mil: 4, desc: 'Semi-independent Seljuk branch commanding the desert crossroads and oasis forts between Fars and Sistan.' },
+  { id: 'fars', name: 'Atabegs of Fars', ruler: 'Chavli Saqavu', title: 'Atabeg', color: '#a3496c', gov: 'Feudal Mandala', rel: 'Sunni', cul: 'Persian', capitalHint: 'Shiraz', bonus: 'Silk, Scholars & Hills', adm: 5, dip: 4, mil: 4, desc: 'Provincial governors and Shabankara lords of Shiraz, Persepolis, and the southern Zagros valleys.' },
+  { id: 'azerbaijan', name: 'Tabriz Emirate', ruler: 'Aq Sunqur', title: 'Atabeg', color: '#487e52', gov: 'Mountain Sultanate', rel: 'Sunni', cul: 'Azeri', capitalHint: 'Tabriz', bonus: 'Silk Road & Citadels', adm: 4, dip: 4, mil: 5, desc: 'Atabeg frontier realm holding Tabriz, Maragha, and Ardabil between the Caspian shore and Anatolia.' },
+  { id: 'alamut', name: 'Ismailis of Alamut', ruler: 'Hassan-i Sabbah', title: 'Dai', color: '#7a2944', gov: 'Monastic Federation', rel: 'Ismaili', cul: 'Persian', capitalHint: 'Alamut', bonus: 'Mountain Citadels & Intrigue', adm: 5, dip: 6, mil: 4, desc: 'Network of impregnable Alborz mountain strongholds centered at Alamut, defying the Great Seljuk sultanate.' },
+  { id: 'hormuz', name: 'Kingdom of Hormuz', ruler: 'Dirham Kub', title: 'Shah', color: '#2c8a9e', gov: 'Coastal Emirate', rel: 'Sunni', cul: 'Persian', capitalHint: 'Hormuz', bonus: 'Maritime & Pearl Trade', adm: 4, dip: 6, mil: 3, desc: 'Thalassocratic Persian Gulf emirate taxing spices, pearls, and warhorses sailing between Oman, Hormuz, and Gujarat.' },
 ];
 
 // ---------------------------------------------------------------------------
-// 5. HISTORICAL REGIONS + ANCHOR CITIES (800 TOTAL: 500 India + 300 Pak/Afg!)
+// 5. HISTORICAL REGIONS + ANCHOR CITIES (1,420 TOTAL: 1,100 + 320 Persia/Oxus!)
 // ---------------------------------------------------------------------------
 const REGIONS = [
-  // v1.1 NEW WESTERN REGIONS (+300 Provinces!)
+  // v1.3 NEW PERSIA, KHORASAN & TRANSOXIANA REGIONS (+320 Provinces!)
+  { id: 'khorasan_nishapur', name: 'Khorasan & Nishapur', count: 60, box: [53.8, 33.4, 62.6, 38.6], owner: 'seljuk', rel: 'Sunni', cul: 'Persian', trade: 'khorasan', goods: ['Silk', 'Turquoise', 'Carpets', 'Saffron', 'Horses'] },
+  { id: 'transoxiana_sogdiana', name: 'Transoxiana & Sogdiana', count: 60, box: [62.4, 37.3, 73.6, 42.8], owner: 'karakhanid', rel: 'Sunni', cul: 'Turkic', trade: 'samarkand', goods: ['Silk', 'Carpets', 'Horses', 'Paper', 'Lapis'] },
+  { id: 'khwarazm_oxus', name: 'Khwarazm & Oxus Delta', count: 45, box: [54.2, 38.0, 63.8, 43.4], owner: 'khwarazm', rel: 'Sunni', cul: 'Turkic', trade: 'samarkand', goods: ['Carpets', 'Horses', 'Wool', 'Wheat', 'Salt'] },
+  { id: 'fars_isfahan', name: 'Fars & Isfahan', count: 60, box: [48.2, 27.5, 55.6, 35.8], owner: 'seljuk', rel: 'Sunni', cul: 'Persian', trade: 'persia', goods: ['Silk', 'Carpets', 'Raisins', 'Copper', 'Horses'] },
+  { id: 'kerman_hormuz', name: 'Kerman & Hormuz', count: 50, box: [54.2, 25.3, 62.2, 32.8], owner: 'kerman', rel: 'Sunni', cul: 'Persian', trade: 'persia', goods: ['Dates', 'Pearls', 'Copper', 'Spices', 'Horses'] },
+  { id: 'azerbaijan_tabriz', name: 'Azerbaijan & Daylam', count: 45, box: [44.4, 34.4, 52.2, 41.3], owner: 'azerbaijan', rel: 'Sunni', cul: 'Azeri', trade: 'persia', goods: ['Silk', 'Carpets', 'Iron', 'Raisins', 'Wool'] },
+
+  // v1.2 NEW TIBET, BURMA & SOUTHEAST ASIA REGIONS (+300 Provinces!)
+  { id: 'arakan_coastal', name: 'Arakan Coast', count: 30, box: [92.3, 16.0, 94.6, 21.8], owner: 'arakan', rel: 'Buddhist', cul: 'Burmese', trade: 'bengal', goods: ['Rice', 'Salt', 'Fish', 'Timber', 'Spices'] },
+  { id: 'irrawaddy_pagan', name: 'Irrawaddy & Pagan', count: 55, box: [94.1, 17.6, 97.6, 26.2], owner: 'pagan', rel: 'Buddhist', cul: 'Burmese', trade: 'irrawaddy', goods: ['Rice', 'Timber', 'Gems', 'Elephants', 'Gold'] },
+  { id: 'shan_kachin', name: 'Shan & Kachin Hills', count: 40, box: [96.6, 19.6, 101.9, 27.9], owner: 'shan', rel: 'Buddhist', cul: 'Shan', trade: 'irrawaddy', goods: ['Gems', 'Tea', 'Timber', 'Copper', 'Elephants'] },
+  { id: 'mon_lower', name: 'Mon Delta & Tenasserim', count: 35, box: [94.5, 10.2, 99.1, 18.0], owner: 'mon', rel: 'Buddhist', cul: 'Mon', trade: 'irrawaddy', goods: ['Rice', 'Spices', 'Tin', 'Timber', 'Ivory'] },
+  { id: 'lanna_siam', name: 'Haripunjaya & Lanna', count: 40, box: [97.9, 14.8, 102.4, 21.6], owner: 'haripunjaya', rel: 'Buddhist', cul: 'Thai', trade: 'irrawaddy', goods: ['Rice', 'Silk', 'Elephants', 'Spices', 'Timber'] },
+  { id: 'tibet_central', name: 'Ü-Tsang & Eastern Tibet', count: 50, box: [87.4, 27.9, 104.0, 35.5], owner: 'utsang', rel: 'Vajrayana', cul: 'Tibetan', trade: 'lhasa', goods: ['Wool', 'Salt', 'Gold', 'Horses', 'Tea'] },
+  { id: 'tibet_west', name: 'Guge & Western Tibet', count: 50, box: [78.6, 29.2, 88.2, 35.5], owner: 'guge', rel: 'Vajrayana', cul: 'Tibetan', trade: 'lhasa', goods: ['Wool', 'Salt', 'Gold', 'Copper', 'Horses'] },
+
+  // v1.1 WESTERN REGIONS (+300 Provinces!)
   { id: 'baloch_makran', name: 'Makran Coast', count: 28, box: [61.6, 25.1, 66.9, 27.6], owner: 'makran', rel: 'Sunni', cul: 'Baloch', trade: 'gujarat', goods: ['Dates', 'Salt', 'Fish', 'Pearls', 'Horses'] },
   { id: 'baloch_high', name: 'Kalat & Quetta', count: 34, box: [61.2, 27.3, 69.5, 31.6], owner: 'kalat', rel: 'Sunni', cul: 'Baloch', trade: 'indus', goods: ['Wool', 'Salt', 'Copper', 'Horses', 'Raisins'] },
   { id: 'kp_frontier', name: 'Pashtun Marches & Khyber', count: 34, box: [69.0, 31.2, 74.2, 36.8], owner: 'ghaznavid', rel: 'Sunni', cul: 'Afghan', trade: 'khorasan', goods: ['Timber', 'Horses', 'Iron', 'Wool', 'Raisins'] },
@@ -218,8 +290,8 @@ const REGIONS = [
   { id: 'lanka', name: 'Lanka (Taprobane)', count: 10, box: [79.8, 6.0, 81.8, 9.7], owner: 'lanka', rel: 'Buddhist', cul: 'Sinhalese', trade: 'coromandel', goods: ['Gems', 'Spices', 'Pearls', 'Elephants', 'Ivory'], isLanka: true },
 ];
 
-// Check sum == 800
-const TARGET_PROVS = 800;
+// Check sum == 1420
+const TARGET_PROVS = 1420;
 const totalTarget = REGIONS.reduce((s, r) => s + r.count, 0);
 if (totalTarget !== TARGET_PROVS) {
   throw new Error(`Region counts sum to ${totalTarget}, expected ${TARGET_PROVS}`);
@@ -462,7 +534,7 @@ const ANCHORS = [
   ['Loralai', 68.6, 30.37, 'baloch_high', 'kalat', false, false, false, 2],
 
   // --- v1.1 PAKISTAN: Khyber, Swat, Chitral & Waziristan ---
-  ['Chitral', 71.78, 35.85, 'chitral' === 'x' ? 'kp_frontier' : 'kp_frontier', 'chitral', true, false, false, 3],
+  ['Chitral', 71.78, 35.85, 'kp_frontier', 'chitral', true, false, false, 3],
   ['Mingora', 72.36, 34.78, 'kp_frontier', 'chitral', false, true, false, 3],
   ['Dir', 71.88, 35.2, 'kp_frontier', 'chitral', false, false, false, 2],
   ['Khyber', 71.15, 34.1, 'kp_frontier', 'ghaznavid', false, false, false, 3],
@@ -514,7 +586,7 @@ const ANCHORS = [
 
   // --- v1.1 AFGHANISTAN: Balkh, Kunduz & Badakhshan ---
   ['Balkh', 66.9, 36.76, 'balkh_badakhshan', 'seljuk', false, true, false, 6],
-  ['Mazar-i-Sharif', 67.11, 36.71, 'balkh_badakhshan', 'seljuk', false, true, false, 5],
+  ['Khayr', 67.11, 36.71, 'balkh_badakhshan', 'seljuk', false, true, false, 4],
   ['Kunduz', 68.86, 36.73, 'balkh_badakhshan', 'seljuk', false, false, false, 4],
   ['Faizabad', 70.58, 37.12, 'balkh_badakhshan', 'badakhshan', true, false, false, 4],
   ['Wakhan', 72.7, 36.98, 'balkh_badakhshan', 'badakhshan', false, false, false, 2],
@@ -524,41 +596,227 @@ const ANCHORS = [
   ['Sheberghan', 65.75, 36.67, 'balkh_badakhshan', 'seljuk', false, false, false, 3],
   ['Samangan', 68.02, 36.27, 'balkh_badakhshan', 'seljuk', false, false, false, 3],
   ['Andkhoy', 65.12, 36.95, 'balkh_badakhshan', 'seljuk', false, false, false, 2],
+
+  // --- v1.2 ARAKAN COAST ---
+  ['Vesali', 93.15, 20.66, 'arakan_coastal', 'arakan', true, true, true, 5],
+  ['Dhanyawadi', 93.06, 20.88, 'arakan_coastal', 'arakan', false, true, false, 4],
+  ['Akyab', 92.9, 20.15, 'arakan_coastal', 'arakan', false, false, true, 3],
+  ['Sandoway', 94.37, 18.46, 'arakan_coastal', 'arakan', false, false, true, 3],
+  ['Ramree', 93.86, 19.09, 'arakan_coastal', 'arakan', false, false, true, 2],
+  ['Kyaukpyu', 93.55, 19.43, 'arakan_coastal', 'arakan', false, false, true, 2],
+  ['Taungup', 94.25, 18.85, 'arakan_coastal', 'arakan', false, false, false, 2],
+
+  // --- v1.2 IRRAWADDY & PAGAN EMPIRE ---
+  ['Pagan', 94.86, 21.17, 'irrawaddy_pagan', 'pagan', true, true, false, 7],
+  ['Tagaung', 96.01, 23.5, 'irrawaddy_pagan', 'pagan', false, true, false, 5],
+  ['Prome', 95.22, 18.82, 'irrawaddy_pagan', 'pagan', false, false, false, 5],
+  ['Taungoo', 96.43, 18.94, 'irrawaddy_pagan', 'pagan', false, false, false, 4],
+  ['Mandalay', 96.09, 21.97, 'irrawaddy_pagan', 'pagan', false, false, false, 5],
+  ['Sagaing', 95.98, 21.88, 'irrawaddy_pagan', 'pagan', false, true, false, 4],
+  ['Kyaukse', 96.13, 21.61, 'irrawaddy_pagan', 'pagan', false, false, false, 4],
+  ['Monywa', 95.13, 22.11, 'irrawaddy_pagan', 'pagan', false, false, false, 3],
+  ['Bhamo', 97.23, 24.25, 'irrawaddy_pagan', 'pagan', false, false, false, 3],
+  ['Myitkyina', 97.39, 25.39, 'irrawaddy_pagan', 'shan', false, false, false, 3],
+  ['Kalewa', 94.3, 23.2, 'irrawaddy_pagan', 'pagan', false, false, false, 2],
+  ['Magway', 94.93, 20.15, 'irrawaddy_pagan', 'pagan', false, false, false, 3],
+  ['Toungdwin', 95.55, 20.0, 'irrawaddy_pagan', 'pagan', false, false, false, 2],
+
+  // --- v1.2 SHAN & KACHIN HILLS ---
+  ['Hsenwi', 97.96, 23.31, 'shan_kachin', 'shan', true, false, false, 4],
+  ['Mong Mao', 97.87, 23.95, 'shan_kachin', 'shan', false, false, false, 4],
+  ['Hsipaw', 97.3, 22.62, 'shan_kachin', 'shan', false, false, false, 3],
+  ['Yawnghwe', 96.92, 20.66, 'shan_kachin', 'shan', false, false, false, 3],
+  ['Kengtung', 99.61, 21.29, 'shan_kachin', 'shan', false, false, false, 4],
+  ['Lashio', 97.75, 22.94, 'shan_kachin', 'shan', false, false, false, 3],
+  ['Taunggyi', 97.04, 20.79, 'shan_kachin', 'shan', false, false, false, 2],
+  ['Mong Nai', 97.87, 20.51, 'shan_kachin', 'shan', false, false, false, 2],
+  ['Putao', 97.43, 27.33, 'shan_kachin', 'shan', false, false, false, 1],
+
+  // --- v1.2 MON DELTA & TENASSERIM ---
+  ['Pegu', 96.48, 17.33, 'mon_lower', 'mon', true, true, false, 6],
+  ['Thaton', 97.37, 16.92, 'mon_lower', 'mon', false, true, true, 5],
+  ['Martaban', 97.6, 16.53, 'mon_lower', 'mon', false, false, true, 4],
+  ['Dagon', 96.16, 16.78, 'mon_lower', 'mon', false, true, true, 5],
+  ['Bassein', 94.73, 16.78, 'mon_lower', 'mon', false, false, true, 4],
+  ['Tavoy', 98.19, 14.08, 'mon_lower', 'mon', false, false, true, 4],
+  ['Mergui', 98.6, 12.44, 'mon_lower', 'mon', false, false, true, 3],
+  ['Tenasserim', 99.01, 12.09, 'mon_lower', 'mon', false, false, false, 3],
+  ['Moulmein', 97.63, 16.49, 'mon_lower', 'mon', false, false, true, 3],
+
+  // --- v1.2 HARIPUNJAYA & LANNA ---
+  ['Lamphun', 99.01, 18.58, 'lanna_siam', 'haripunjaya', true, true, false, 6],
+  ['Chiang Mai', 98.98, 18.79, 'lanna_siam', 'haripunjaya', false, false, false, 5],
+  ['Chiang Saen', 100.09, 20.27, 'lanna_siam', 'haripunjaya', false, false, false, 4],
+  ['Chiang Rai', 99.83, 19.91, 'lanna_siam', 'haripunjaya', false, false, false, 4],
+  ['Lampang', 99.5, 18.29, 'lanna_siam', 'haripunjaya', false, false, false, 4],
+  ['Nan', 100.77, 18.78, 'lanna_siam', 'haripunjaya', false, false, false, 3],
+  ['Phrae', 100.14, 18.14, 'lanna_siam', 'haripunjaya', false, false, false, 3],
+  ['Phayao', 99.9, 19.17, 'lanna_siam', 'haripunjaya', false, false, false, 3],
+  ['Sukhothai', 99.7, 17.02, 'lanna_siam', 'haripunjaya', false, true, false, 4],
+  ['Tak', 99.13, 16.88, 'lanna_siam', 'haripunjaya', false, false, false, 2],
+
+  // --- v1.2 Ü-TSANG & EASTERN TIBET ---
+  ['Lhasa', 91.11, 29.65, 'tibet_central', 'utsang', true, true, false, 7],
+  ['Samye', 91.5, 29.33, 'tibet_central', 'utsang', false, true, false, 5],
+  ['Shigatse', 88.88, 29.27, 'tibet_central', 'utsang', false, true, false, 5],
+  ['Gyantse', 89.6, 28.92, 'tibet_central', 'utsang', false, false, false, 4],
+  ['Sakya', 88.02, 28.9, 'tibet_central', 'utsang', false, true, false, 5],
+  ['Nyingchi', 94.36, 29.65, 'tibet_central', 'utsang', false, false, false, 3],
+  ['Chamdo', 97.17, 31.14, 'tibet_central', 'utsang', false, false, false, 4],
+  ['Nagqu', 92.05, 31.48, 'tibet_central', 'utsang', false, false, false, 2],
+  ['Yarlung', 91.77, 29.23, 'tibet_central', 'utsang', false, true, false, 4],
+  ['Tsetang', 91.76, 29.25, 'tibet_central', 'utsang', false, false, false, 3],
+  ['Derge', 98.58, 31.8, 'tibet_central', 'utsang', false, false, false, 3],
+  ['Litang', 100.27, 30.0, 'tibet_central', 'utsang', false, false, false, 2],
+  ['Jyekundo', 97.0, 33.0, 'tibet_central', 'utsang', false, false, false, 2],
+
+  // --- v1.2 GUGE & WESTERN TIBET ---
+  ['Tsaparang', 79.67, 31.47, 'tibet_west', 'guge', true, true, false, 5],
+  ['Tholing', 79.8, 31.48, 'tibet_west', 'guge', false, true, false, 5],
+  ['Purang', 81.18, 30.3, 'tibet_west', 'guge', false, true, false, 4],
+  ['Kailash', 81.31, 31.07, 'tibet_west', 'guge', false, true, false, 4],
+  ['Gartok', 80.36, 31.75, 'tibet_west', 'guge', false, false, false, 3],
+  ['Rutog', 79.73, 33.39, 'tibet_west', 'guge', false, false, false, 2],
+  ['Saga', 85.23, 29.33, 'tibet_west', 'guge', false, false, false, 2],
+  ['Kyirong', 85.3, 28.4, 'tibet_west', 'guge', false, false, false, 3],
+  ['Tingri', 87.12, 28.66, 'tibet_west', 'utsang', false, false, false, 2],
+  ['Gerze', 84.06, 32.15, 'tibet_west', 'guge', false, false, false, 2],
+
+  // --- v1.3 KHORASAN & NISHAPUR ---
+  ['Nishapur', 58.79, 36.21, 'khorasan_nishapur', 'seljuk', false, true, false, 7],
+  ['Merv', 62.19, 37.66, 'khorasan_nishapur', 'seljuk', false, true, false, 7],
+  ['Tus', 59.52, 36.48, 'khorasan_nishapur', 'seljuk', false, true, false, 5],
+  ['Sarakhs', 61.15, 36.54, 'khorasan_nishapur', 'seljuk', false, false, false, 4],
+  ['Sabzevar', 57.68, 36.21, 'khorasan_nishapur', 'seljuk', false, false, false, 4],
+  ['Gorgan', 54.44, 36.84, 'khorasan_nishapur', 'seljuk', false, false, true, 5],
+  ['Damghan', 54.35, 36.17, 'khorasan_nishapur', 'seljuk', false, false, false, 4],
+  ['Semnan', 53.39, 35.58, 'khorasan_nishapur', 'seljuk', false, false, false, 3],
+  ['Bistam', 55.0, 36.48, 'khorasan_nishapur', 'seljuk', false, true, false, 3],
+  ['Tabas', 56.92, 33.6, 'khorasan_nishapur', 'alamut', false, false, false, 3],
+  ['Tun', 58.17, 34.02, 'khorasan_nishapur', 'alamut', false, false, false, 2],
+  ['Qain', 59.18, 33.73, 'khorasan_nishapur', 'alamut', false, false, false, 3],
+  ['Birjand', 59.22, 32.87, 'khorasan_nishapur', 'seljuk', false, false, false, 3],
+  ['Abiward', 59.62, 37.55, 'khorasan_nishapur', 'seljuk', false, false, false, 3],
+  ['Nisa', 58.19, 37.97, 'khorasan_nishapur', 'seljuk', false, false, false, 4],
+
+  // --- v1.3 TRANSOXIANA & SOGDIANA ---
+  ['Samarkand', 66.96, 39.65, 'transoxiana_sogdiana', 'karakhanid', true, true, false, 7],
+  ['Bukhara', 64.42, 39.77, 'transoxiana_sogdiana', 'karakhanid', false, true, false, 7],
+  ['Tashkent', 69.24, 41.3, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 5],
+  ['Fergana', 71.78, 40.38, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 4],
+  ['Khujand', 69.62, 40.28, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 5],
+  ['Termez', 67.28, 37.22, 'transoxiana_sogdiana', 'seljuk', false, false, false, 4],
+  ['Kish', 66.83, 39.06, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 4],
+  ['Nasaf', 65.79, 38.86, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 4],
+  ['Osh', 72.8, 40.53, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 3],
+  ['Andijan', 72.34, 40.78, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 4],
+  ['Otrar', 68.3, 42.85, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 4],
+  ['Chach', 69.05, 41.05, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 3],
+  ['Ushrusana', 68.5, 39.9, 'transoxiana_sogdiana', 'karakhanid', false, false, false, 3],
+  ['Chaganiyan', 67.9, 38.25, 'transoxiana_sogdiana', 'seljuk', false, false, false, 3],
+
+  // --- v1.3 KHWARAZM & OXUS DELTA ---
+  ['Gurganj', 59.16, 42.33, 'khwarazm_oxus', 'khwarazm', true, true, false, 6],
+  ['Kath', 60.75, 41.68, 'khwarazm_oxus', 'khwarazm', false, false, false, 5],
+  ['Khiva', 60.36, 41.38, 'khwarazm_oxus', 'khwarazm', false, false, false, 4],
+  ['Amul', 63.57, 39.1, 'khwarazm_oxus', 'khwarazm', false, false, false, 4],
+  ['Hazarasp', 61.07, 41.32, 'khwarazm_oxus', 'khwarazm', false, false, false, 3],
+  ['Zamakhshar', 59.72, 42.02, 'khwarazm_oxus', 'khwarazm', false, false, false, 3],
+  ['Darghan', 62.18, 40.48, 'khwarazm_oxus', 'khwarazm', false, false, false, 3],
+  ['Jand', 62.65, 43.1, 'khwarazm_oxus', 'khwarazm', false, false, false, 3],
+  ['Dihistan', 54.65, 38.25, 'khwarazm_oxus', 'seljuk', false, false, false, 3],
+
+  // --- v1.3 FARS, ISFAHAN & JIBAL ---
+  ['Isfahan', 51.67, 32.65, 'fars_isfahan', 'seljuk', true, true, false, 8],
+  ['Shiraz', 52.53, 29.59, 'fars_isfahan', 'fars', true, true, false, 7],
+  ['Rayy', 51.43, 35.6, 'fars_isfahan', 'seljuk', false, true, false, 6],
+  ['Hamadan', 48.51, 34.8, 'fars_isfahan', 'seljuk', false, false, false, 5],
+  ['Qom', 50.88, 34.64, 'fars_isfahan', 'seljuk', false, true, false, 4],
+  ['Kashan', 51.44, 33.99, 'fars_isfahan', 'seljuk', false, false, false, 4],
+  ['Yazd', 54.36, 31.9, 'fars_isfahan', 'fars', false, false, false, 5],
+  ['Istakhr', 52.91, 29.98, 'fars_isfahan', 'fars', false, true, false, 4],
+  ['Siraf', 52.34, 27.67, 'fars_isfahan', 'fars', false, false, true, 5],
+  ['Bushehr', 50.84, 28.97, 'fars_isfahan', 'fars', false, false, true, 4],
+  ['Ahvaz', 48.68, 31.32, 'fars_isfahan', 'seljuk', false, false, false, 5],
+  ['Shushtar', 48.86, 32.05, 'fars_isfahan', 'seljuk', false, false, false, 4],
+  ['Darab', 54.55, 28.75, 'fars_isfahan', 'fars', false, false, false, 3],
+  ['Fasa', 53.65, 28.94, 'fars_isfahan', 'fars', false, false, false, 3],
+
+  // --- v1.3 KERMAN & HORMUZ ---
+  ['Kerman', 57.08, 30.28, 'kerman_hormuz', 'kerman', true, false, false, 6],
+  ['Hormuz', 56.45, 27.06, 'kerman_hormuz', 'hormuz', true, false, true, 6],
+  ['Sirjan', 55.68, 29.45, 'kerman_hormuz', 'kerman', false, false, false, 4],
+  ['Bam', 58.36, 29.11, 'kerman_hormuz', 'kerman', false, false, false, 4],
+  ['Jiroft', 57.74, 28.68, 'kerman_hormuz', 'kerman', false, false, false, 5],
+  ['Qishm', 55.88, 26.86, 'kerman_hormuz', 'hormuz', false, false, true, 4],
+  ['Minab', 57.08, 27.15, 'kerman_hormuz', 'hormuz', false, false, true, 3],
+  ['Jask', 57.77, 25.64, 'kerman_hormuz', 'hormuz', false, false, true, 3],
+  ['Tiz', 60.62, 25.35, 'kerman_hormuz', 'hormuz', false, false, true, 4],
+  ['Lar', 54.34, 27.68, 'kerman_hormuz', 'hormuz', false, false, false, 3],
+  ['Bardsir', 56.57, 29.93, 'kerman_hormuz', 'kerman', false, false, false, 3],
+  ['Khabis', 57.72, 30.42, 'kerman_hormuz', 'kerman', false, false, false, 2],
+
+  // --- v1.3 AZERBAIJAN, DAYLAM & ALAMUT ---
+  ['Tabriz', 46.29, 38.08, 'azerbaijan_tabriz', 'azerbaijan', true, true, false, 6],
+  ['Alamut', 50.59, 36.44, 'azerbaijan_tabriz', 'alamut', true, true, false, 5],
+  ['Maragha', 46.24, 37.39, 'azerbaijan_tabriz', 'azerbaijan', false, false, false, 5],
+  ['Ardabil', 48.3, 38.25, 'azerbaijan_tabriz', 'azerbaijan', false, true, false, 5],
+  ['Qazvin', 50.0, 36.27, 'azerbaijan_tabriz', 'seljuk', false, false, false, 5],
+  ['Zanjan', 48.48, 36.67, 'azerbaijan_tabriz', 'azerbaijan', false, false, false, 4],
+  ['Rasht', 49.59, 37.28, 'azerbaijan_tabriz', 'alamut', false, false, true, 4],
+  ['Amol', 52.35, 36.47, 'azerbaijan_tabriz', 'alamut', false, false, true, 4],
+  ['Urmia', 45.07, 37.55, 'azerbaijan_tabriz', 'azerbaijan', false, false, false, 4],
+  ['Nakhchivan', 45.41, 39.21, 'azerbaijan_tabriz', 'azerbaijan', false, false, false, 4],
+  ['Ganja', 46.36, 40.68, 'azerbaijan_tabriz', 'azerbaijan', false, false, false, 5],
+  ['Kermanshah', 47.07, 34.31, 'azerbaijan_tabriz', 'seljuk', false, false, false, 4],
 ];
 
-// Regional syllables/names to guarantee 800 distinct authentic historical province names!
+// Regional syllables/names to guarantee 1,420 distinct authentic historical province names!
 const EXTRA_NAMES = {
+  khorasan_nishapur: ['Bayhaq', 'Juvayn', 'Isfarayin', 'Khabushan', 'Ustuva', 'Radkan', 'Jam', 'Khwaf', 'Zuzan', 'Turbat Jam', 'Kharjird', 'Zava', 'Buzjan', 'Bakharz', 'Mashhad', 'Kalat Naderi', 'Dargaz', 'Bojnurd', 'Shirvan', 'Jajarm', 'Azadvar', 'Davudabad', 'Shahrud', 'Mayamey', 'Astarabad', 'Kabud Jama', 'Bafq Khor', 'Tabas Gilaki', 'Ferdows', 'Boshruyeh', 'Deyhuk', 'Sarayan', 'Khezri', 'Gonabad', 'Bajestan', 'Kashmar', 'Torshiz', 'Bardaskan', 'Sangan', 'Taybad', 'Kariz', 'Fariman', 'Chenaran', 'Torqabeh', 'Quchan', 'Lutfabad', 'Kaka', 'Yolatan', 'Bayram Ali', 'Tejen', 'Kushk Steppe', 'Dandanaqan', 'Shalmi', 'Mayhana', 'Khorram', 'Bavanat East', 'Razi', 'Khaf', 'Jiristan', 'Alim'],
+  transoxiana_sogdiana: ['Kermine', 'Paykand', 'Vardanzi', 'Rometan', 'Gijduvan', 'Nurata', 'Katta Kurgan', 'Dabusia', 'Panjakent', 'Ishtikhan', 'Zamin', 'Jizzakh', 'Shahrisabz', 'Karshi', 'Guzar', 'Sherabad', 'Baysun', 'Denau', 'Sariosiyo', 'Hisar', 'Dushanbe', 'Vakhsh', 'Khatlon', 'Kulob', 'Qubadiyan', 'Kurgan Teppe', 'Asht', 'Isfara', 'Kanibadam', 'Sokh', 'Kokand', 'Margilan', 'Namangan', 'Chust', 'Kasansay', 'Uzgen', 'Akhsikath', 'Ahangaran', 'Banakat', 'Sayram', 'Isfijab', 'Taraz', 'Turkistan', 'Sauran', 'Sygnak', 'Farab', 'Keles', 'Parkent', 'Angren', 'Piskent', 'Buka', 'Bekabad', 'Yangi Kurgan', 'Kyzyl Tepe', 'Navoi', 'Zarafshan', 'Aini', 'Garm', 'Karategin', 'Darvaz'],
+  khwarazm_oxus: ['Kunya Urgench', 'Nukus', 'Beruni', 'Turtkul', 'Gurlen', 'Shavat', 'Mangit', 'Khodjeyli', 'Kungrad', 'Muynak', 'Mizdahkan', 'Kyzyl Kala', 'Toprak Kala', 'Ayaz Kala', 'Kavat Kala', 'Baghdat', 'Kosh Kupyr', 'Yangi Aryk', 'Khanka', 'Pitnak', 'Darganata', 'Lebap', 'Kerkis', 'Charjou', 'Sakhar', 'Farap', 'Karabek', 'Hojambaz', 'Atamurat', 'Koytendag', 'Sarykamish', 'Ustyurt', 'Barsa Kelmes', 'Barjikend', 'Kunya Merv', 'Akhal', 'Yangikent', 'Kyzylkum', 'Balkanabad', 'Kizyl Arvat', 'Bakharden', 'Geok Tepe', 'Shurakhan', 'Khoresm', 'Serdar'],
+  fars_isfahan: ['Natanz', 'Ardestan', 'Naein', 'Golpayegan', 'Khansar', 'Faridan', 'Shahreza', 'Semirom', 'Abadeh', 'Eqlid', 'Pasargad', 'Marvdasht', 'Kazerun', 'Bishapur', 'Firuzabad', 'Jahrom', 'Estahban', 'Neyriz', 'Laristan', 'Lamerd', 'Khonj', 'Kangan', 'Ganaveh', 'Kazerun Pass', 'Behbahan', 'Ramhormoz', 'Shush', 'Dezful', 'Andimeshk', 'Khorramabad', 'Borujerd', 'Nahavand', 'Malayer', 'Tuyserkan', 'Arak', 'Saveh', 'Tafresh', 'Delijan', 'Mahallat', 'Khomein', 'Varamin', 'Damavand', 'Firuzkuh', 'Sari', 'Babol', 'Garamsar', 'Meybod', 'Ardakan', 'Taft', 'Abarkuh', 'Bavanat', 'Arsanjan', 'Sarvestan', 'Kharameh', 'Zarqan', 'Sepidan', 'Mamasani', 'Yasuj', 'Gachsaran', 'Omidiyeh'],
+  kerman_hormuz: ['Zarand', 'Rafsanjan', 'Shahr Babak', 'Ravar', 'Kuhbanan', 'Mahan', 'Rayen', 'Rigan', 'Fahraj', 'Narmashir', 'Anbarabad', 'Kahnuj', 'Manujan', 'Rudan', 'Baft', 'Orzueiyeh', 'Hajiabad', 'Tarom', 'Bastak', 'Lengeh', 'Charak', 'Kish Island', 'Larak', 'Hengam', 'Gombroon', 'Bender', 'Kuhl', 'Sargaz', 'Bashagard', 'Jagin', 'Sirik', 'Chahbahar', 'Konarak', 'Nikshahr', 'Sarbaz', 'Iranshahr', 'Khash Iran', 'Saravan', 'Bampur', 'Bazman', 'Nosratabad', 'Zahidan', 'Rask', 'Qasr-e Qand', 'Fanuj', 'Bint', 'Rostamabad', 'Golbaf', 'Shahdad', 'Gok'],
+  azerbaijan_tabriz: ['Marand', 'Jolfa', 'Khoy', 'Salmas', 'Maku', 'Ahar Iran', 'Meshgin Shahr', 'Sarab', 'Mianeh', 'Bonab', 'Miandoab', 'Mahabad', 'Saqqez', 'Sanandaj', 'Bijar', 'Takab', 'Sain Qaleh', 'Abhar', 'Sultaniyeh', 'Tarom Upper', 'Rudbar Daylam', 'Lamsar', 'Maymundiz', 'Lahijan', 'Langarud', 'Astara', 'Lenkoran', 'Ardabil North', 'Parsabad', 'Khalkhal', 'Fuman', 'Masuleh', 'Tonekabon', 'Chalus', 'Kelardasht', 'Kojur', 'Nur', 'Savadkuh', 'Dailam', 'Shamiran', 'Shirvan West', 'Baku', 'Shamakhi', 'Beylagan', 'Barda', 'Ordubad', 'Julfa North', 'Sisian', 'Kapan', 'Zangezur'],
+  arakan_coastal: ['Mrauk-U', 'Minbya', 'Myebon', 'Pauktaw', 'Rathedaung', 'Buthidaung', 'Maungdaw', 'Ponnagyun', 'Kyauktaw', 'Myohaung', 'An', 'Gwa', 'Thandwe', 'Taungup East', 'Manung', 'Cheduba', 'Yanbye', 'Ngathaing', 'Kyeintali', 'Kandaw', 'Sittwe', 'Mayu', 'Kaladan', 'Lemro', 'Mrohaung', 'Naf', 'Teknaf', 'Arakan Yoma', 'Bawli', 'Wra'],
+  irrawaddy_pagan: ['Salin', 'Minbu', 'Pakokku', 'Myingyan', 'Nyaung-U', 'Meiktila', 'Yamethin', 'Pyinmana', 'Thayet', 'Allanmyo', 'Chauk', 'Yenangyaung', 'Sinbyugyun', 'Ngape', 'Sidoktaya', 'Tilin', 'Gangaw', 'Saw', 'Pauk', 'Yesagyo', 'Myaung', 'Budalin', 'Tabayin', 'Shwebo', 'Ye-U', 'Khin-U', 'Kanbalu', 'Kawlin', 'Wuntho', 'Indaw', 'Katha', 'Tigyaing', 'Thabeikkyin', 'Mogok', 'Singu', 'Madaya', 'Amarapura', 'Ava', 'Pindaya', 'Myittha', 'Tada-U', 'Wundwin', 'Thazi', 'Mahlaing', 'Natmauk', 'Taungdwingyi', 'Aunglan', 'Mindon', 'Kamma', 'Homalin', 'Paungbyin', 'Mawlaik', 'Kalay', 'Mingin'],
+  shan_kachin: ['Mogaung', 'Mohnyin', 'Bhamo East', 'Shwegu', 'Momauk', 'Mansi', 'Sumprabum', 'Machanbaw', 'Nawngmun', 'Tanai', 'Hpakant', 'Sadon', 'Chipwi', 'Tsawlaw', 'Waingmaw', 'Kutkai', 'Muse', 'Namhkam', 'Namtu', 'Kyaukme', 'Nawnghkio', 'Manton', 'Namhsan', 'Kunlong', 'Hopang', 'Laukkaing', 'Panghsang', 'Tangyan', 'Mongyai', 'Kehsi', 'Mong Hsu', 'Laikha', 'Loilem', 'Namsang', 'Kunhing', 'Mong Pan', 'Langkho', 'Mawkmai', 'Hsi Hseng', 'Pekon'],
+  mon_lower: ['Hanthawaddy', 'Syriam', 'Dala', 'Twante', 'Maubin', 'Myaungmya', 'Pyapon', 'Bogale', 'Labutta', 'Einme', 'Hinthada', 'Zalun', 'Danubyu', 'Nyaungdon', 'Kawa', 'Waw', 'Thanatpin', 'Shwegyin', 'Bilin', 'Kyaikto', 'Sittaung', 'Paung', 'Kyaikkami', 'Ye', 'Dawei', 'Yebyu', 'Thayetchaung', 'Palaw', 'Myeik', 'Tanintharyi', 'Bokpyin', 'Kawthaung', 'Hpa-An', 'Kawkareik', 'Kyainseikgyi'],
+  lanna_siam: ['Mae Hong Son', 'Pai', 'Fang', 'Chiang Dao', 'Mae Rim', 'San Sai', 'Doi Saket', 'Hang Dong', 'San Pa Tong', 'Chom Thong', 'Hot', 'Omkoi', 'Mae Sariang', 'Samoeng', 'Wiang Pa Pao', 'Mae Suai', 'Phan', 'Thoeng', 'Chiang Khong', 'Mae Sai', 'Mae Chan', 'Chiang Kham', 'Pua', 'Thung Chang', 'Mae Charim', 'Long', 'Sung Men', 'Thoen', 'Li', 'Ban Hong', 'Si Satchanalai', 'Uttaradit', 'Sawankhalok', 'Kamphaeng Phet', 'Phitsanulok', 'Phichit', 'Nakhon Sawan', 'Phetchabun', 'Lom Sak', 'Mae Sot'],
+  tibet_central: ['Damxung', 'Nyemo', 'Lhundrub', 'Maizhokunggar', 'Quxu', 'Gonggar', 'Zhanang', 'Nedong', 'Qonggyai', 'Lhozha', 'Nagarze', 'Comai', 'Cona', 'Lhuntse', 'Sangri', 'Gyaca', 'Nang', 'Mainling', 'Medog', 'Bomi', 'Zayu', 'Bainang', 'Namling', 'Xaitongmoin', 'Lhatse', 'Gamba', 'Yadong', 'Dinggye', 'Nyalam', 'Sog', 'Baqen', 'Biru', 'Nyainrong', 'Amdo', 'Bainoin', 'Riwoqe', 'Dengqen', 'Karub', 'Jomda', 'Gonjo', 'Zhagab', 'Markam', 'Zogang', 'Baxoi', 'Batang', 'Garze', 'Nyagrong', 'Dawu', 'Serta', 'Nangqen', 'Yushu'],
+  tibet_west: ['Zanda', 'Burang', 'Shiquanhe', 'Geji', 'Coqen', 'Gegye', 'Tsochen', 'Zhongba', 'Nyima', 'Xainza', 'Bange', 'Shuanghu', 'Ngamring', 'Dajia', 'Mapam', 'Langqag', 'Barga', 'Moincer', 'Khorzhag', 'Chuvang', 'Rongma', 'Ombu', 'Targo', 'Dangra', 'Peltso', 'Luma', 'Aru', 'Sumxi', 'Domar', 'Bangong', 'Pangong', 'Ritu', 'Demchok', 'Chumar', 'Koyul', 'Hanle', 'Tashigang', 'Luoza', 'Senge', 'Kargung', 'Ngangla', 'Zhari North', 'Tsonyi', 'Saling', 'Chaka', 'Drotso', 'Qarhan', 'Nyang', 'Dorma', 'Lunggar', 'Yagra'],
   baloch_makran: ['Awaran', 'Washuk', 'Kech', 'Tump', 'Mand', 'Buleda', 'Hoshab', 'Kolwah', 'Gishkor', 'Balgatar', 'Suntsar', 'Ganz', 'Kalmat', 'Kund Malir', 'Uthal', 'Sonmiani', 'Winder', 'Dureji', 'Mashkay', 'Jhao', 'Gaj', 'Nok', 'Bolan Coast', 'Chahbar East', 'Surbandar', 'Gwadar Bay', 'Pishukan'],
   baloch_high: ['Dalbandin', 'Taftan', 'Kharan', 'Surab', 'Wadh', 'Naal', 'Zehri', 'Manguchar', 'Johi', 'Dhadar', 'Harnai', 'Ziarat', 'Pishin', 'Chaman', 'Qila Abdullah', 'Qila Saifullah', 'Muslim Bagh', 'Duki', 'Barkhan', 'Kohlu', 'Dera Bugti', 'Sui', 'Lehri', 'Bhag', 'Gandawa', 'Jhal Magsi', 'Kachhi', 'Toba', 'Kakar', 'Sanzai', 'Sherani', 'Musakhel'],
   kp_frontier: ['Mardan', 'Swabi', 'Charsadda', 'Nowshera', 'Buner', 'Malakand', 'Shangla', 'Battagram', 'Kohistan', 'Mansehra', 'Abbottabad', 'Haripur', 'Hangu', 'Karak', 'Lakki Marwat', 'Tank', 'Miranshah', 'Razmak', 'Makin', 'Ladha', 'Tora Bora', 'Landi Kotal', 'Jamrud', 'Thall', 'Garam Chashma', 'Mastuj', 'Booni', 'Kalam', 'Bahrain', 'Timergara', 'Khar', 'Barikot'],
   kabul_ghazni: ['Wardak', 'Logar', 'Pul-e Alam', 'Paghman', 'Istalif', 'Maidan', 'Behsud', 'Jaghatu', 'Andar', 'Qarabagh', 'Muqur', 'Nawa', 'Giro', 'Jaghori', 'Malistan', 'Ajristan', 'Urgun', 'Sharana', 'Paktika', 'Zarmat', 'Sayed Karam', 'Jaji', 'Tani', 'Matun', 'Mehtarlam', 'Alingar', 'Nuristan', 'Parun', 'Kamdesh', 'Asadabad', 'Kunar', 'Nangarhar', 'Surkh Rod', 'Achin', 'Shinwar', 'Kapisa', 'Mahmud Raqi', 'Tagab', 'Nijrab', 'Jabal Saraj', 'Ghorband', 'Shibar', 'Kahmard', 'Saighan'],
-  kandahar_helmand: ['Panjwayi', 'Arghandab', 'Zhari', 'Maiwand', 'Maruf', 'Shaga', 'Daman', 'Shah Wali', 'Khakrez', 'Ghorak', 'Nesh', 'Shorabak', 'Reg', 'Dishu', 'Khan Neshin', 'Nad Ali', 'Marja', 'Lashkar Gah', 'Musa Qala', 'Kajaki', 'Nawzad', 'Baghran', 'Washeer', 'Nawa Barak', 'Deh Rawood', 'Chora', 'Khas Uruzgan', 'Gizab', 'Shah Joi', 'Shinkai', 'Arghandab Z', 'Daychopan', 'Mizan', 'Atghar', 'Nawbahar', 'Registan', 'Boldak', 'Sargah', 'Tirin', 'Mianishin', 'Kajran'],
-  sistan_farah: ['Bakwa', 'Gulistan', 'Bala Buluk', 'Pur Chaman', 'Khak-e Safed', 'Lash Juwayn', 'Shib Koh', 'Pusht Rod', 'Qala Kah', 'Chakhansur', 'Kang', 'Chahar Burjak', 'Rudbar', 'Hamun', 'Lash', 'Juwayn', 'Dilaram W', 'Khash Rud', 'Laki', 'Ribat', 'Sistan Oas', 'Nehbandan E', 'Hirmand', 'Zabol E', 'Faramurz', 'Sabz', 'Bostan', 'Tagaz', 'Sarawan', 'Deshu W', 'Pish'],
-  ghor_herat: ['Karukh', 'Pashtun Zarghun', 'Chisht', 'Zendeh Jan', 'Kushk', 'Gulran', 'Kohsan', 'Adraskan', 'Farsi', 'Enjil', 'Guzara', 'Bala Murghab', 'Ghormach', 'Muqur B', 'Jawand', 'Ab Kamari', 'Qadis', 'Sangcharak', 'Shahrak', 'Tulak', 'Saghar', 'Pasaband', 'Dawlat Yar', 'Lal Sarjangal', 'Shahristan', 'Miramor', 'Khedir', 'Ashtarlay', 'Sangi Takht', 'Giti', 'Pato', 'Dara-e Takht', 'Yam', 'Chahar Sadda', 'Firozkoh E', 'Kushk Kuhna', 'Ribati', 'Badghis', 'Maruchak', 'Hari W', 'Ghorian N', 'Jangak'],
-  balkh_badakhshan: ['Hairatan', 'Khulm', 'Balkhab', 'Dawlatabad', 'Chahar Bolak', 'Chimtal', 'Sholgara', 'Kishindih', 'Zari', 'Nahr-e Shahi', 'Kaldar', 'Aqcha', 'Khamyab', 'Qarqin', 'Mingajik', 'Faizabad J', 'Khwaja Dukoh', 'Qaisar', 'Almar', 'Pashtun Kot', 'Shirin Tagab', 'Kohistanat', 'Gosfandi', 'Sozma Qala', 'Sayyad', 'Imam Sahib', 'Khanabad', 'Chahar Dara', 'Aliabad', 'Qalay-e Zal', 'Dushi', 'Pul-e Khumri', 'Nahrin', 'Andarab', 'Khost Fereng', 'Rustaq', 'Ishkashim', 'Jurm', 'Baharak', 'Zebak', 'Shighnan', 'Ragh', 'Khwahan'],
+  kandahar_helmand: ['Panjwayi', 'Arghandab', 'Zhari', 'Maiwand', 'Maruf', 'Shaga', 'Marucha', 'Shah Wali', 'Khakrez', 'Ghorak', 'Nesh', 'Shorabak', 'Reg', 'Dishu', 'Khan Neshin', 'Nad Ali', 'Marja', 'Lashkar Gah', 'Musa Qala', 'Kajaki', 'Nawzad', 'Baghran', 'Washeer', 'Nawa Barak', 'Deh Rawood', 'Chora', 'Khas Uruzgan', 'Gizab', 'Shah Joi', 'Shinkai', 'Arghandab Valley', 'Daychopan', 'Mizan', 'Atghar', 'Nawbahar', 'Registan', 'Boldak', 'Sargah', 'Tirin', 'Mianishin', 'Kajran'],
+  sistan_farah: ['Bakwa', 'Gulistan', 'Bala Buluk', 'Pur Chaman', 'Khak-e Safed', 'Lash Juwayn', 'Shib Koh', 'Pusht Rod', 'Qala Kah', 'Chakhansur', 'Kang', 'Chahar Burjak', 'Rudbar', 'Hamun', 'Lash', 'Juwayn', 'Dilaram West', 'Khash Rud', 'Laki', 'Ribat', 'Sistan Oasis', 'Nehbandan', 'Hirmand', 'Zabol', 'Faramurz', 'Sabz', 'Bostan', 'Tagaz', 'Sarawan', 'Deshu', 'Pish'],
+  ghor_herat: ['Karukh', 'Pashtun Zarghun', 'Chisht', 'Zendeh Jan', 'Kushk', 'Gulran', 'Kohsan', 'Adraskan', 'Farsi', 'Enjil', 'Guzara', 'Bala Murghab', 'Ghormach', 'Muqur Badghis', 'Jawand', 'Ab Kamari', 'Qadis', 'Sangcharak', 'Shahrak', 'Tulak', 'Saghar', 'Pasaband', 'Dawlat Yar', 'Lal Sarjangal', 'Shahristan', 'Miramor', 'Khedir', 'Ashtarlay', 'Sangi Takht', 'Giti', 'Pato', 'Dara-e Takht', 'Yam', 'Chahar Sadda', 'Firozkoh East', 'Kushk Kuhna', 'Ribati', 'Badghis', 'Maruchak', 'Hari Valley', 'Ghorian North', 'Jangak'],
+  balkh_badakhshan: ['Hairatan', 'Khulm', 'Balkhab', 'Dawlatabad', 'Chahar Bolak', 'Chimtal', 'Sholgara', 'Kishindih', 'Zari', 'Nahr-e Shahi', 'Kaldar', 'Aqcha', 'Khamyab', 'Qarqin', 'Mingajik', 'Tashkurghan', 'Khwaja Dukoh', 'Qaisar', 'Almar', 'Pashtun Kot', 'Shirin Tagab', 'Kohistanat', 'Gosfandi', 'Sozma Qala', 'Sayyad', 'Imam Sahib', 'Khanabad', 'Chahar Dara', 'Aliabad', 'Qalay-e Zal', 'Dushi', 'Pul-e Khumri', 'Nahrin', 'Andarab', 'Khost Fereng', 'Rustaq', 'Ishkashim', 'Jurm', 'Baharak', 'Zebak', 'Shighnan', 'Ragh', 'Khwahan'],
   kashmir: ['Baramulla', 'Anantnag', 'Pulwama', 'Sopore', 'Poonch', 'Rajouri', 'Kishtwar', 'Zanskar', 'Dras', 'Kargil', 'Nubra', 'Chilas', 'Bandipore', 'Uri'],
-  punjab: ['Kasur', 'Gujrat', 'Wazirabad', 'Sargodha', 'Jhang', 'Pakpattan', 'Dipalpur', 'Firozpur', 'Amritsar', 'Ludhiana', 'Patiala', 'Hoshiarpur', 'Moga', 'Fazilka', 'Rawalpindi', 'Attock', 'Kohat', 'Bannu', 'Sahiwal', 'Okara', 'Sheikhupura', 'Bahawalpur', 'Montgomery', 'Lyallpur', 'Jhelum', 'Chakwal', 'Mianwali', 'Layyah', 'Kapurthala', 'Gurdaspur', 'Rupnagar'],
-  sindh: ['Nawabshah', 'Mirpur', 'Badin', 'Tando', 'Larkana', 'Shikarpur', 'Jacobabad', 'Sukkur', 'Khairpur', 'Dadu', 'Matiari', 'Sanghar', 'Tharparkar', 'Ghotki', 'Kandhkot', 'Hala', 'Moro', 'Naushero', 'Matli', 'Tatta', 'Sujawal'],
+  punjab: ['Kasur', 'Gujrat', 'Wazirabad', 'Sargodha', 'Jhang', 'Pakpattan', 'Dipalpur', 'Firozpur', 'Amritsar', 'Ludhiana', 'Patiala', 'Hoshiarpur', 'Moga', 'Fazilka', 'Rawalpindi', 'Attock', 'Pind Dadan', 'Chiniot', 'Sahiwal', 'Okara', 'Sheikhupura', 'Bahawalpur', 'Harappa', 'Sandal Bar', 'Jhelum', 'Chakwal', 'Mianwali', 'Layyah', 'Kapurthala', 'Gurdaspur', 'Rupnagar'],
+  sindh: ['Sakrand', 'Mirpur', 'Badin', 'Tando', 'Chandka', 'Shikarpur', 'Khangarh', 'Sukkur', 'Khairpur', 'Dadu', 'Matiari', 'Sanghar', 'Tharparkar', 'Ghotki', 'Kandhkot', 'Hala', 'Moro', 'Naushero', 'Matli', 'Tatta', 'Sujawal'],
   himalaya: ['Shimla', 'Mandi', 'Bilaspur', 'Kinnaur', 'Lahaul', 'Spiti', 'Nahan', 'Tehri', 'Pauri', 'Chamoli', 'Pithoragarh', 'Nainital', 'Uttarkashi', 'Bageshwar'],
-  rajputana: ['Sikar', 'Jhunjhunu', 'Churu', 'Nagaur', 'Sirohi', 'Banswara', 'Dungarpur', 'Udaipur', 'Bundi', 'Kota', 'Baran', 'Jhalawar', 'Sawai', 'Tonk', 'Bhilwara', 'Pindwara', 'Barmer', 'Phalodi', 'Pokaran', 'Osian', 'Shekhawati', 'Dausa', 'Karauli', 'Dholpur', 'Bharatpur', 'Deeg', 'Jaisalmer', 'Merta', 'Sojat', 'Bhinmal', 'Abu', 'Kumbhalgarh', 'Mandalgarh'],
-  gujarat: ['Patan', 'Mehsana', 'Banaskantha', 'Sabarkantha', 'Palanpur', 'Idar', 'Modhera', 'Kadi', 'Gandhi', 'Ahmedabad', 'Kheda', 'Anand', 'Godhra', 'Dahod', 'Navsari', 'Valsad', 'Daman', 'Veraval', 'Porbandar', 'Jamnagar', 'Morbi', 'Rajkot', 'Amreli', 'Bhavnagar', 'Wadhwan', 'Dhrangadhra', 'Radhanpur', 'Rapar', 'Anjar', 'Mandvi'],
-  delhi: ['Panipat', 'Karnal', 'Sonipat', 'Rohtak', 'Hisar', 'Sirsa', 'Jind', 'Kaithal', 'Rewari', 'Narnaul', 'Faridabad', 'Gurugram', 'Ghaziabad', 'Bulandshahr', 'Muzaffarnagar', 'Saharanpur', 'Bijnor', 'Hapur', 'Baghpat', 'Palwal', 'Nuh', 'Bhiwani'],
-  doab: ['Aligarh', 'Mainpuri', 'Farrukhabad', 'Shahjahanpur', 'Pilibhit', 'Rampur', 'Moradabad', 'Budaun', 'Hardoi', 'Sitapur', 'Unnao', 'Rae Bareli', 'Fatehpur', 'Banda', 'Kaushambi', 'Pratapgarh', 'Sultanpur', 'Ambedkar', 'Barabanki', 'Bahraich', 'Gonda', 'Basti', 'Sant Kabir', 'Azamgarh', 'Mau', 'Ballia', 'Ghazipur', 'Chandauli', 'Mirzapur', 'Bhadohi', 'Deoria', 'Kushinagar', 'Lakhimpur'],
+  rajputana: ['Sikar', 'Jhunjhunu', 'Churu', 'Nagaur', 'Sirohi', 'Banswara', 'Dungarpur', 'Ahar', 'Bundi', 'Kota', 'Baran', 'Jhalawar', 'Sawaimadhav', 'Tonk', 'Bhilwara', 'Pindwara', 'Barmer', 'Phalodi', 'Pokaran', 'Osian', 'Shekhawati', 'Dausa', 'Karauli', 'Dholpur', 'Bharatpur', 'Deeg', 'Jaisalmer', 'Merta', 'Sojat', 'Bhinmal', 'Abu', 'Kumbhalgarh', 'Mandalgarh'],
+  gujarat: ['Patanwadi', 'Mehsana', 'Banaskantha', 'Sabarkantha', 'Palanpur', 'Idar', 'Modhera', 'Kadi', 'Pethapur', 'Karnavati', 'Kheda', 'Anand', 'Godhra', 'Dahod', 'Navsari', 'Valsad', 'Daman', 'Veraval', 'Porbandar', 'Jamnagar', 'Morbi', 'Rajkot', 'Amreli', 'Bhavnagar', 'Wadhwan', 'Dhrangadhra', 'Radhanpur', 'Rapar', 'Anjar', 'Mandvi'],
+  delhi: ['Panipat', 'Karnal', 'Sonipat', 'Rohtak', 'Hisar', 'Sirsa', 'Jind', 'Kaithal', 'Rewari', 'Narnaul', 'Tilpat', 'Gurugama', 'Ghaziabad', 'Bulandshahr', 'Muzaffarnagar', 'Saharanpur', 'Bijnor', 'Hapur', 'Baghpat', 'Palwal', 'Nuh', 'Bhiwani'],
+  doab: ['Aligarh', 'Mainpuri', 'Farrukhabad', 'Shahjahanpur', 'Pilibhit', 'Rampur', 'Moradabad', 'Budaun', 'Hardoi', 'Sitapur', 'Unnao', 'Rae Bareli', 'Fatehpur', 'Banda', 'Kaushambi', 'Pratapgarh', 'Sultanpur', 'Tanda', 'Barabanki', 'Bahraich', 'Gonda', 'Basti', 'Maghar', 'Azamgarh', 'Mau', 'Ballia', 'Ghazipur', 'Chandauli', 'Mirzapur', 'Bhadohi', 'Deoria', 'Kushinagar', 'Kheri'],
   bundelkhand: ['Chhatarpur', 'Tikamgarh', 'Panna', 'Damoh', 'Sagar', 'Datia', 'Orchha', 'Chanderi', 'Lalitpur', 'Hamirpur', 'Jalaun', 'Shivpuri', 'Morena', 'Bhind'],
   malwa: ['Ratlam', 'Dhar', 'Dewas', 'Shajapur', 'Rajgarh', 'Sehore', 'Raisen', 'Hoshangabad', 'Khandwa', 'Khargone', 'Barwani', 'Jhabua', 'Alirajpur', 'Neemuch', 'Guna', 'Ashoknagar', 'Betul', 'Harda', 'Narsinghpur'],
-  chedi: ['Katni', 'Umaria', 'Shahdol', 'Anuppur', 'Sidhi', 'Singrauli', 'Balaghat', 'Chhindwara', 'Dindori', 'Korba', 'Bilaspur', 'Raipur', 'Durg', 'Rajnandgaon', 'Kanker', 'Raigarh', 'Surguja', 'Jashpur'],
-  nepal: ['Bhaktapur', 'Mustang', 'Gorkha', 'Palpa', 'Ilam', 'Dhankuta', 'Lumbini', 'Bhojpur', 'Tansen', 'Doti', 'Humla', 'Solukhumbu', 'Rasuwa'],
-  bihar: ['Gopalganj', 'Siwan', 'Saran', 'Champaran', 'Muzaffarpur', 'Vaishali', 'Samastipur', 'Begusarai', 'Madhubani', 'Supaul', 'Saharsa', 'Purnia', 'Katihar', 'Bhagalpur', 'Banka', 'Jamui', 'Lakhisarai', 'Sheikhpura', 'Nawada', 'Aurangabad', 'Rohtas', 'Bhojpur', 'Buxar', 'Arwal', 'Jehanabad', 'Hazaribagh', 'Ranchi', 'Dhanbad', 'Palamu', 'Chaibasa'],
-  bengal: ['Malda', 'Murshidabad', 'Birbhum', 'Bardhaman', 'Bankura', 'Purulia', 'Hooghly', 'Howrah', 'Midnapore', 'Nadia', 'Jessore', 'Khulna', 'Barisal', 'Patuakhali', 'Faridpur', 'Dhaka', 'Tangail', 'Mymensingh', 'Comilla', 'Noakhali', 'Feni', 'Brahmanbaria', 'Rangpur', 'Dinajpur', 'Bogra', 'Pabna', 'Rajshahi', 'Kushtia'],
+  chedi: ['Katni', 'Umaria', 'Shahdol', 'Anuppur', 'Sidhi', 'Singrauli', 'Balaghat', 'Chhindwara', 'Dindori', 'Korba', 'Lormi', 'Raipur', 'Durg', 'Rajnandgaon', 'Kanker', 'Raigarh', 'Surguja', 'Jashpur'],
+  nepal: ['Bhaktapur', 'Mustang', 'Gorkha', 'Palpa', 'Ilam', 'Dhankuta', 'Lumbini', 'Dingla', 'Tansen', 'Doti', 'Humla', 'Solukhumbu', 'Rasuwa'],
+  bihar: ['Gopalganj', 'Siwan', 'Saran', 'Champaran', 'Muzaffarpur', 'Vaishali', 'Samastipur', 'Begusarai', 'Madhubani', 'Supaul', 'Saharsa', 'Purnia', 'Katihar', 'Bhagalpur', 'Banka', 'Jamui', 'Lakhisarai', 'Sheikhpura', 'Nawada', 'Deo', 'Rohtas', 'Bhojpur', 'Buxar', 'Arwal', 'Jehanabad', 'Hazaribagh', 'Ranchi', 'Dhanbad', 'Palamu', 'Chaibasa'],
+  bengal: ['Malda', 'Murshidabad', 'Birbhum', 'Bardhaman', 'Bankura', 'Purulia', 'Hooghly', 'Howrah', 'Midnapore', 'Navadvipa', 'Jessore', 'Khulna', 'Barisal', 'Patuakhali', 'Faridpur', 'Dhaka', 'Tangail', 'Mymensingh', 'Comilla', 'Noakhali', 'Feni', 'Brahmanbaria', 'Rangpur', 'Dinajpur', 'Bogra', 'Pabna', 'Rajshahi', 'Kushtia'],
   assam: ['Dhubri', 'Goalpara', 'Bongaigaon', 'Barpeta', 'Nalbari', 'Kamrup', 'Nagaon', 'Morigaon', 'Jorhat', 'Golaghat', 'Dibrugarh', 'Tinsukia', 'Lakhimpur', 'Dhemaji', 'Cachar', 'Karimganj', 'Shillong', 'Tura', 'Aizawl', 'Kohima', 'Agartala', 'Itanagar'],
   odisha: ['Mayurbhanj', 'Keonjhar', 'Sundargarh', 'Jharsuguda', 'Bargarh', 'Balangir', 'Nuapada', 'Kalahandi', 'Rayagada', 'Koraput', 'Malkangiri', 'Nabarangpur', 'Kandhamal', 'Boudh', 'Angul', 'Dhenkanal', 'Jajpur', 'Kendrapara', 'Jagatsinghpur', 'Nayagarh', 'Khordha', 'Gajapati', 'Bhadrak'],
   konkan: ['Palghar', 'Raigad', 'Alibag', 'Mahad', 'Chiplun', 'Sindhudurg', 'Sawantwadi', 'Dapoli', 'Vengurla', 'Malvan', 'Kudal', 'Panvel', 'Kalyan', 'Bhiwandi'],
   deccan_n: ['Jalgaon', 'Dhule', 'Nandurbar', 'Aurangabad', 'Jalna', 'Parbhani', 'Hingoli', 'Beed', 'Latur', 'Osmanabad', 'Ahmednagar', 'Satara', 'Sangli', 'Akola', 'Amravati', 'Buldhana', 'Washim', 'Yavatmal', 'Wardha', 'Chandrapur', 'Gadchiroli', 'Gondia', 'Bhandara'],
-  deccan_c: ['Bidar', 'Kalaburagi', 'Yadgir', 'Vijayapura', 'Bagalkot', 'Koppal', 'Gadag', 'Haveri', 'Bellary', 'Belgaum', 'Karwar', 'Mudhol', 'Basavakalyan', 'Aihole', 'Pattadakal', 'Lakkundi', 'Maski', 'Shorapur'],
+  deccan_c: ['Bidar', 'Kalaburagi', 'Yadgir', 'Vijayapura', 'Bagalkot', 'Koppal', 'Gadag', 'Haveri', 'Bellary', 'Belgaum', 'Ankola', 'Mudhol', 'Basavakalyan', 'Aihole', 'Pattadakal', 'Lakkundi', 'Maski', 'Shorapur'],
   telangana: ['Adilabad', 'Nizamabad', 'Karimnagar', 'Medak', 'Nalgonda', 'Mahbubnagar', 'Srikakulam', 'Vizianagaram', 'Kakinada', 'Eluru', 'Guntur', 'Ongole', 'Kadapa', 'Anantapur', 'Chittoor', 'Tirupati', 'Nandyal', 'Kovvur', 'Srisailam', 'Palnad'],
   karnataka: ['Shimoga', 'Chikmagalur', 'Hassan', 'Mandya', 'Mysore', 'Chamarajanagar', 'Kodagu', 'Tumkur', 'Kolar', 'Davanagere', 'Sira', 'Nanjangud', 'Kundapura', 'Udupi'],
   malabar: ['Kasaragod', 'Kannur', 'Wayanad', 'Kozhikode', 'Malappuram', 'Palakkad', 'Thrissur', 'Ernakulam', 'Idukki', 'Kottayam', 'Alappuzha', 'Pathanamthitta'],
-  tamil: ['Kanchipuram', 'Tiruvallur', 'Villupuram', 'Cuddalore', 'Ariyalur', 'Perambalur', 'Tiruchi', 'Karur', 'Dindigul', 'Erode', 'Namakkal', 'Dharmapuri', 'Krishnagiri', 'Pudukkottai', 'Sivaganga', 'Theni', 'Virudhunagar', 'Ramanathapuram', 'Thoothukudi', 'Tirunelveli', 'Kanyakumari', 'Mayiladuthurai', 'Chidambaram', 'Tiruvarur'],
+  tamil: ['Pallavaram', 'Tiruvallur', 'Villupuram', 'Cuddalore', 'Ariyalur', 'Perambalur', 'Tiruchi', 'Karur', 'Dindigul', 'Erode', 'Namakkal', 'Dharmapuri', 'Krishnagiri', 'Pudukkottai', 'Sivaganga', 'Theni', 'Virudhunagar', 'Ramanathapuram', 'Thoothukudi', 'Tirunelveli', 'Kanyakumari', 'Mayiladuthurai', 'Chidambaram', 'Tiruvarur'],
   lanka: ['Vavuniya', 'Mullaitivu', 'Matale', 'Kurunegala', 'Puttalam', 'Gampaha', 'Colombo', 'Kalutara', 'Ratnapura', 'Badulla', 'Ampara', 'Hambantota', 'Matara'],
 };
 
@@ -804,7 +1062,7 @@ function computeVoronoiCells(pts) {
       if (i === j) continue;
       if (si.isLanka !== pts[j].isLanka) continue;
       const d2 = distSq([si.x, si.y], [pts[j].x, pts[j].y]);
-      if (d2 < 240 * 240) neighbors.push({ j, d2 });
+      if (d2 < 280 * 280) neighbors.push({ j, d2 });
     }
     neighbors.sort((u, v) => u.d2 - v.d2);
 
@@ -958,9 +1216,33 @@ const mannar = byName('Mannar');
 const jaffna = byName('Jaffna');
 const nagapattinam = byName('Nagapattinam');
 const trincomalee = byName('Trincomalee');
-linkPair(rameswaram, mannar);
-linkPair(rameswaram, jaffna);
-linkPair(nagapattinam, trincomalee);
+const vesali = byName('Vesali');
+const pegu = byName('Pegu');
+const hormuz = byName('Hormuz');
+const gwadar = byName('Gwadar');
+const debal = byName('Debal');
+const somnath = byName('Somnath');
+
+const SEA_LANE_DEFS = [
+  [rameswaram, mannar, 'strait'],
+  [rameswaram, jaffna, 'strait'],
+  [nagapattinam, trincomalee, 'strait'],
+  // Bay of Bengal sea lanes (v1.3)
+  [nagapattinam, vesali, 'sea'],
+  [nagapattinam, pegu, 'sea'],
+  // Arabian Sea lanes (v1.3)
+  [hormuz, gwadar, 'sea'],
+  [hormuz, debal, 'sea'],
+  [hormuz, somnath, 'sea'],
+];
+const seaLanes = [];
+for (const [a, b, kind] of SEA_LANE_DEFS) {
+  if (a >= 0 && b >= 0 && a !== b) {
+    linkPair(a, b);
+    seaLanes.push([a, b, kind]);
+  }
+}
+console.log(`Added ${seaLanes.length} explicit sea-lane/strait edges.`);
 // Ensure Kutch & Kathiawar stay connected
 linkPair(byName('Bhuj'), byName('Dwarka'));
 linkPair(byName('Bhuj'), byName('Jamnagar'));
@@ -1026,6 +1308,66 @@ function unproject(x, y) {
 
 function classifyTerrain(s, nearRiver, nearCoast) {
   const [lon, lat] = unproject(s.x, s.y);
+  // v1.3 Persia, Khorasan, Transoxiana & Azerbaijan terrain
+  if (s.regionId === 'khorasan_nishapur') {
+    if (nearRiver) return 'Farmland';
+    if (lat > 36.2 && lon < 56.5) return 'Mountains';
+    if (lat < 35.0 && lon < 58.2) return 'Desert';
+    return (lat > 36.0 && lon > 56.5) ? 'Hills' : 'Plains';
+  }
+  if (s.regionId === 'transoxiana_sogdiana') {
+    if (nearRiver) return 'Farmland';
+    if (lon > 70.2 || lat < 38.6) return 'Mountains';
+    if (lon < 65.5 && lat > 40.4) return 'Desert';
+    return 'Plains';
+  }
+  if (s.regionId === 'khwarazm_oxus') {
+    if (nearRiver) return 'Farmland';
+    return (lat > 41.2 && lon > 58.0 && lon < 61.5) ? 'Marsh' : 'Desert';
+  }
+  if (s.regionId === 'fars_isfahan') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Farmland';
+    if (lon > 52.8 && lat > 31.2) return 'Desert';
+    return (lon < 51.0 || lat < 30.8) ? 'Mountains' : 'Hills';
+  }
+  if (s.regionId === 'kerman_hormuz') {
+    if (nearCoast) return 'Coast';
+    if (lat > 29.0 && lon < 58.5) return 'Hills';
+    if (lat < 27.8 && lon > 57.2) return 'Hills';
+    return 'Desert';
+  }
+  if (s.regionId === 'azerbaijan_tabriz') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Farmland';
+    if (lon > 49.0 && lat < 37.5) return 'Forest';
+    return (lat > 37.0 || lon < 47.2) ? 'Mountains' : 'Hills';
+  }
+  // v1.2 Tibet, Burma & Southeast Asia terrain
+  if (s.regionId === 'tibet_west' || s.regionId === 'tibet_central') {
+    if (nearRiver && lat < 30.2 && lon > 86.0 && lon < 95.0) return 'Hills'; // Yarlung Tsangpo fertile valley
+    return 'Mountains';
+  }
+  if (s.regionId === 'arakan_coastal') {
+    return nearCoast ? 'Coast' : (lon > 93.8 ? 'Jungle' : 'Forest');
+  }
+  if (s.regionId === 'irrawaddy_pagan') {
+    if (nearRiver && lat < 23.8) return 'Farmland';
+    if (lat > 24.5) return 'Mountains';
+    return rand() < 0.45 ? 'Forest' : 'Plains';
+  }
+  if (s.regionId === 'shan_kachin') {
+    if (lat > 25.5) return 'Mountains';
+    return rand() < 0.55 ? 'Hills' : 'Jungle';
+  }
+  if (s.regionId === 'mon_lower') {
+    if (nearCoast || nearRiver) return (lat > 15.8 ? 'Farmland' : 'Coast');
+    return 'Jungle';
+  }
+  if (s.regionId === 'lanna_siam') {
+    if (nearRiver) return 'Farmland';
+    return (lon < 99.0 || lat > 19.6) ? 'Hills' : 'Forest';
+  }
   // v1.1 Afghanistan & Pakistan terrain
   if (s.regionId === 'baloch_makran') {
     return nearCoast ? 'Coast' : (nearRiver ? 'Plains' : 'Desert');
@@ -1105,11 +1447,15 @@ const LANDLOCKED_REGIONS = new Set([
   'chedi', 'deccan_n', 'deccan_c', 'karnataka', 'rajputana',
   'baloch_high', 'kp_frontier', 'kabul_ghazni', 'kandahar_helmand', 'sistan_farah',
   'ghor_herat', 'balkh_badakhshan',
+  'tibet_central', 'tibet_west', 'shan_kachin', 'lanna_siam', 'irrawaddy_pagan',
+  'transoxiana_sogdiana', 'khwarazm_oxus',
 ]);
 
 const MAJOR_FORTS = new Set([
   'Chittorgarh', 'Kalinjar', 'Gwalior', 'Ranthambore', 'Devagiri', 'Raichur', 'Bhatinda', 'Lahore',
   'Ghazni', 'Kabul', 'Herat', 'Balkh', 'Kandahar', 'Bust', 'Firozkoh', 'Kalat', 'Quetta', 'Bamiyan', 'Zaranj', 'Khyber', 'Multan',
+  'Pagan', 'Lhasa', 'Tsaparang', 'Pegu', 'Thaton', 'Lamphun', 'Vesali', 'Hsenwi', 'Shigatse', 'Sakya', 'Prome',
+  'Isfahan', 'Shiraz', 'Rayy', 'Nishapur', 'Merv', 'Samarkand', 'Bukhara', 'Gurganj', 'Tabriz', 'Alamut', 'Kerman', 'Hormuz', 'Bam', 'Qazvin', 'Tabas',
 ]);
 
 const provinces = seeds.map((s, i) => {
@@ -1142,9 +1488,10 @@ const provinces = seeds.map((s, i) => {
 
   // Authentic religion override
   let rel = r.rel;
-  if (s.owner === 'badakhshan') rel = 'Ismaili';
-  else if (s.owner === 'chitral') rel = 'Buddhist';
-  else if (['ghaznavid', 'ghurid', 'seljuk', 'saffarid', 'bamiyan', 'makran', 'kalat', 'sumra'].includes(s.owner)) rel = 'Sunni';
+  if (s.owner === 'badakhshan' || s.owner === 'alamut') rel = 'Ismaili';
+  else if (s.owner === 'guge' || s.owner === 'utsang') rel = 'Vajrayana';
+  else if (['chitral', 'pagan', 'arakan', 'mon', 'haripunjaya', 'shan'].includes(s.owner)) rel = 'Buddhist';
+  else if (['ghaznavid', 'ghurid', 'seljuk', 'saffarid', 'bamiyan', 'makran', 'kalat', 'sumra', 'khwarazm', 'karakhanid', 'kerman', 'fars', 'azerbaijan', 'hormuz'].includes(s.owner)) rel = 'Sunni';
 
   // Compact Voronoi cell polygon
   const cellPoly = cells[i].map(([vx, vy]) => [Number(vx.toFixed(1)), Number(vy.toFixed(1))]);
@@ -1201,6 +1548,7 @@ const stats = {
   provinces: provinces.length,
   kingdoms: activeKingdoms.length,
   edges: sharedEdges.length,
+  seaLanes: seaLanes.length,
   components: comps.length,
   coastal: provinces.filter(p => p.coast).length,
   river: provinces.filter(p => p.river).length,
@@ -1220,6 +1568,7 @@ const compactData = {
   ),
   regions: REGIONS.map(r => ({ id: r.id, name: r.name })),
   kingdoms: activeKingdoms,
+  seaLanes,
   provinces: provinces.map(p => ({
     i: p.id, n: p.name, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
     r: p.region, o: p.owner, t: p.terrain, rv: p.river, c: p.coast, sc: p.sacred,
@@ -1230,7 +1579,12 @@ const compactData = {
   edges: sharedEdges.map(e => [e[0], e[1], Math.round(e[2]), Math.round(e[3]), Math.round(e[4]), Math.round(e[5])]),
 };
 
-const outDir = '/home/antigravity/mandala-1100/data';
+const uniqueCheck = new Set(provinces.map(p => p.name));
+if (uniqueCheck.size !== TARGET_PROVS) {
+  throw new Error(`Expected ${TARGET_PROVS} unique province names, got ${uniqueCheck.size}`);
+}
+
+const outDir = path.resolve('data');
 fs.mkdirSync(outDir, { recursive: true });
 const outPath = path.join(outDir, 'india_map.json');
 const jsonStr = JSON.stringify(compactData);
@@ -1252,6 +1606,15 @@ const svgMainBorders = sharedEdges.filter(([a, b]) => !provinces[a].isLanka && p
 const svgLankaBorders = sharedEdges.filter(([a, b]) => provinces[a].isLanka && provinces[a].owner !== provinces[b].owner)
   .map(([, , x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#140c06" stroke-width="2" stroke-linecap="round"/>`).join('\n');
 const svgRivers = Object.values(RIVERS_XY).map(arr => `<polyline points="${arr.map(v => v.join(',')).join(' ')}" fill="none" stroke="#4d8eb8" stroke-width="1.6" stroke-opacity="0.72"/>`).join('\n');
+const svgSeaLanes = seaLanes.map(([a, b, kind]) => {
+  const pa = provinces[a], pb = provinces[b];
+  if (kind === 'strait') {
+    return `<line x1="${pa.x}" y1="${pa.y}" x2="${pb.x}" y2="${pb.y}" stroke="#f2dfb3" stroke-width="1.4" stroke-dasharray="3,2"/>`;
+  }
+  const mx = (pa.x + pb.x) * 0.5;
+  const my = (pa.y + pb.y) * 0.5 + 55;
+  return `<path d="M ${pa.x} ${pa.y} Q ${mx} ${my} ${pb.x} ${pb.y}" fill="none" stroke="#f2dfb3" stroke-width="1.4" stroke-opacity="0.75" stroke-dasharray="6,4"/>`;
+}).join('\n');
 const svgMain = MAINLAND_POLY.map(v => v.join(',')).join(' ');
 const svgLanka = LANKA_POLY.map(v => v.join(',')).join(' ');
 const svgCaps = activeKingdoms.map(k => {
@@ -1279,8 +1642,9 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${MAP_W} ${MAP
   </g>
   <polygon points="${svgMain}" fill="none" stroke="#140c06" stroke-width="2.2"/>
   <polygon points="${svgLanka}" fill="none" stroke="#140c06" stroke-width="2.2"/>
-  <line x1="${provinces[rameswaram].x}" y1="${provinces[rameswaram].y}" x2="${provinces[mannar].x}" y2="${provinces[mannar].y}" stroke="#f2dfb3" stroke-width="1.4" stroke-dasharray="3,2"/>
+  ${svgSeaLanes}
   ${svgCaps}
 </svg>`;
-fs.writeFileSync('/home/antigravity/mandala-1100/data/preview.svg', svg);
-console.log('Wrote preview.svg');
+const svgPath = path.join(outDir, 'preview.svg');
+fs.writeFileSync(svgPath, svg);
+console.log(`Wrote ${svgPath}`);
