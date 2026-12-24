@@ -1,31 +1,75 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  EUROPE_COAST_LL, MAGHREB_COAST_LL, ISLANDS_LL, EUR_RIVERS_LL,
+  EUR_KINGDOMS, EUR_REGIONS, EUR_ANCHORS, EUR_EXTRA_NAMES,
+  EUR_MAJOR_FORTS, classifyEurTerrain,
+} from './europe_v17.mjs';
 
 // ---------------------------------------------------------------------------
-// 1. GEOGRAPHIC PROJECTION (Equirectangular cos(24.75 deg)) — v1.3
-//    Lon: 44.0 .. 105.5, Lat: 5.5 .. 44.0 -> Map space: 1850 x ~1275
-//    Includes Persia + Transoxiana + Khwarazm + Afghanistan + Pakistan +
-//    India + Tibet + Burma + Lanna + Sri Lanka
+// 1. GLOBAL PROJECTION: Natural Earth (Šavrič et al. 2011), centered on lon0 = 0°
+//    Expandable to Japan, Russia, Africa & Americas without re-baking!
+//    Active v1.7 viewport: Lon -11.0..123.5, Lat 5.5..64.0 -> 3000 x ~1486
 // ---------------------------------------------------------------------------
-const LON_MIN = 44.0, LON_MAX = 105.5;
-const LAT_MIN = 5.5, LAT_MAX = 44.0;
-const COS_MID = Math.cos(24.75 * Math.PI / 180); // ~0.9081
-const MAP_W = 1850;
-const SCALE = MAP_W / ((LON_MAX - LON_MIN) * COS_MID);
-const MAP_H = Math.round((LAT_MAX - LAT_MIN) * SCALE); // ~1275
+const NE_A0 = 0.870700, NE_A1 = -0.131979, NE_A2 = -0.013791, NE_A3 = 0.003971, NE_A4 = -0.001529;
+const NE_B0 = 1.007226, NE_B1 = 0.015085, NE_B2 = -0.044475, NE_B3 = 0.028874, NE_B4 = -0.005916;
+const DEG = Math.PI / 180;
+
+function neForward(lon, lat) {
+  const lam = lon * DEG; // lon0 = 0° global center
+  const phi = lat * DEG;
+  const p2 = phi * phi, p4 = p2 * p2, p6 = p4 * p2;
+  const l = NE_A0 + p2 * (NE_A1 + p2 * (NE_A2 + p6 * (NE_A3 + p2 * NE_A4)));
+  const d = NE_B0 + p2 * (NE_B1 + p4 * (NE_B2 + p2 * (NE_B3 + p2 * NE_B4)));
+  return [lam * l, phi * d];
+}
+
+function neInverse(xr, yr) {
+  let phi = yr / NE_B0;
+  for (let i = 0; i < 14; i++) {
+    const p2 = phi * phi, p4 = p2 * p2, p6 = p4 * p2;
+    const f = phi * (NE_B0 + p2 * (NE_B1 + p4 * (NE_B2 + p2 * (NE_B3 + p2 * NE_B4)))) - yr;
+    const df = NE_B0 + p2 * (3 * NE_B1 + p4 * (7 * NE_B2 + p2 * (9 * NE_B3 + 11 * p2 * NE_B4)));
+    phi -= f / df;
+  }
+  const p2 = phi * phi, p4 = p2 * p2, p6 = p4 * p2;
+  const l = NE_A0 + p2 * (NE_A1 + p2 * (NE_A2 + p6 * (NE_A3 + p2 * NE_A4)));
+  return [(xr / l) / DEG, phi / DEG];
+}
+
+const LON_MIN = -11.0, LON_MAX = 123.5;
+const LAT_MIN = 5.5, LAT_MAX = 64.0;
+const _neCorners = [];
+for (const lo of [LON_MIN, (LON_MIN + LON_MAX) * 0.5, LON_MAX]) {
+  for (const la of [LAT_MIN, (LAT_MIN + LAT_MAX) * 0.5, LAT_MAX]) _neCorners.push(neForward(lo, la));
+}
+const NE_X_MIN = Math.min(..._neCorners.map(p => p[0]));
+const NE_X_MAX = Math.max(..._neCorners.map(p => p[0]));
+const NE_Y_MIN = Math.min(..._neCorners.map(p => p[1]));
+const NE_Y_MAX = Math.max(..._neCorners.map(p => p[1]));
+const MAP_W = 3000;
+const WORLD_SCALE = MAP_W / (NE_X_MAX - NE_X_MIN);
+const MAP_H = Math.round((NE_Y_MAX - NE_Y_MIN) * WORLD_SCALE); // ~1486
+
+const GLOBAL_PROJ = {
+  name: 'natural-earth',
+  lon0: 0,
+  worldScale: Number(WORLD_SCALE.toFixed(4)),
+  xMinRaw: Number(NE_X_MIN.toFixed(6)),
+  yMaxRaw: Number(NE_Y_MAX.toFixed(6)),
+  bounds: { lonMin: LON_MIN, lonMax: LON_MAX, latMin: LAT_MIN, latMax: LAT_MAX },
+};
 
 export function project([lon, lat]) {
-  const x = (lon - LON_MIN) * COS_MID * SCALE;
-  const y = (LAT_MAX - lat) * SCALE;
+  const [xr, yr] = neForward(lon, lat);
+  const x = (xr - NE_X_MIN) * WORLD_SCALE;
+  const y = (NE_Y_MAX - yr) * WORLD_SCALE;
   return [Number(x.toFixed(2)), Number(y.toFixed(2))];
 }
 
 // ---------------------------------------------------------------------------
-// 2. ACCURATE 1100 CE PERSIA + TRANSOXIANA + SOUTH ASIA + TIBET + BURMA + LANNA
-//    Clockwise from Makran -> Indus -> Gujarat -> Malabar -> Coromandel ->
-//    Bengal -> Arakan -> Irrawaddy -> Tenasserim -> Lanna -> Shan -> Tibet ->
-//    Pamirs -> Fergana/Syr Darya -> Aral/Khwarazm -> Caspian -> Azerbaijan ->
-//    Zagros/Tigris-Euphrates -> Persian Gulf -> Hormuz -> Iranian Makran
+// 2. ACCURATE 1100 CE EURASIA & MIDDLE EAST: RUS', STEPPE, ANATOLIA, LEVANT,
+//    ARABIA, EGYPT, PERSIA, INDIA, TIBET, SEA & CHINA
 // ---------------------------------------------------------------------------
 const MAINLAND_LL = [
   // Makran Coast (Jiwani -> Gwadar -> Pasni -> Ormara -> Lasbela -> Karachi/Indus Delta)
@@ -70,33 +114,61 @@ const MAINLAND_LL = [
   // Tenasserim eastern flank -> Lanna / Northern Siam (Haripunjaya)
   [99.45, 11.2], [99.32, 12.6], [99.05, 13.95], [99.65, 14.7], [100.65, 14.9],
   [101.65, 15.35], [102.35, 16.25], [102.6, 17.55], [102.15, 18.95],
-  // Upper Mekong / Lanna -> Shan Plateau -> Kachin / Yunnan Frontier
-  [101.55, 19.85], [101.75, 20.95], [102.2, 21.85], [101.65, 22.85],
-  [100.8, 23.75], [99.95, 24.85], [99.35, 26.05], [98.95, 27.25], [98.7, 28.45],
-  // Eastern Tibet (Kham border, within LON_MAX = 105.5)
-  [99.5, 29.2], [101.2, 29.9], [102.8, 30.8], [104.2, 31.8], [104.55, 33.1],
-  [103.6, 34.2], [102.1, 34.95],
-  // Northern Tibetan Plateau (Kunlun / Changtang -> Aksai Chin -> Karakoram)
-  [99.8, 35.45], [97.2, 35.72], [94.4, 35.88], [91.5, 35.92], [88.6, 35.85],
-  [85.8, 35.72], [83.2, 35.58], [80.8, 35.45], [78.85, 35.25], [77.55, 35.15],
-  [76.55, 35.7], [75.45, 36.2], [74.85, 36.95],
-  // Pamirs -> Alay -> Fergana Valley -> Syr Darya (Transoxiana northern frontier)
-  [74.65, 37.45], [73.95, 38.35], [74.35, 39.65], [73.85, 41.05], [72.65, 41.85],
-  [71.15, 42.3], [69.45, 42.65], [68.1, 43.25],
-  // Kyzylkum / Lower Syr Darya -> Aral Sea south shore -> Khwarazm plateau
-  [66.2, 43.75], [63.8, 43.55], [61.6, 43.3], [60.2, 42.85], [58.9, 43.35],
-  [57.5, 43.55], [55.9, 42.9], [54.6, 42.2],
-  // Eastern Caspian Sea shore (Mangyshlak -> Kara-Bogaz -> Gorgan)
-  [53.85, 41.25], [53.4, 40.35], [53.75, 39.35], [54.1, 38.35], [53.85, 37.35],
-  [53.35, 36.78],
-  // Southern Caspian Sea shore (Mazandaran -> Gilan -> Talesh -> Baku/Shirvan)
-  [52.15, 36.68], [50.95, 36.65], [49.9, 37.05], [49.15, 37.85], [48.85, 38.85],
-  [49.05, 39.65], [49.75, 40.4], [48.85, 41.2],
-  // Caucasus & Azerbaijan northern / western frontier
-  [47.2, 41.4], [45.65, 41.1], [44.45, 40.6], [44.32, 39.6], [44.45, 38.45],
-  [44.65, 37.3], [45.1, 36.2],
-  // Western Iran / Zagros / Tigris-Euphrates edge to Shatt al-Arab
-  [45.65, 35.1], [45.55, 33.9], [46.3, 32.8], [47.3, 31.8], [47.95, 30.8], [48.45, 30.0],
+  // Upper Mekong / Lanna -> Northern Vietnam / Guangxi / Tonkin Gulf
+  [101.55, 19.85], [101.75, 20.95], [102.2, 21.85], [103.5, 21.4], [105.0, 20.9],
+  [106.5, 20.8], [107.6, 21.35], [108.3, 21.55], [109.2, 21.4], [109.75, 20.95],
+  [110.2, 20.25], [110.65, 21.25], [111.7, 21.55], [113.1, 21.95], [113.65, 22.35],
+  [114.2, 22.55], [115.4, 22.75], [116.7, 23.35],
+  // Fujian -> Zhejiang -> Hangzhou Bay -> Yangtze Delta
+  [117.7, 24.0], [118.6, 24.65], [119.35, 25.45], [119.85, 26.25], [120.4, 27.15],
+  [121.1, 28.15], [121.75, 29.25], [122.05, 29.95], [121.0, 30.35], [121.85, 30.9],
+  [121.95, 31.65],
+  // Jiangsu -> Shandong Peninsula -> Bohai Gulf -> Liaodong Peninsula
+  [121.2, 32.55], [120.4, 33.8], [119.4, 34.7], [120.3, 35.85], [121.7, 36.65],
+  [122.65, 37.1], [122.45, 37.5], [121.1, 37.75], [119.8, 37.25], [118.85, 37.6],
+  [117.85, 38.45], [117.8, 39.2], [119.1, 39.65], [120.5, 40.35], [121.4, 40.95],
+  [122.15, 40.7], [121.5, 39.25], [122.5, 39.55], [123.35, 40.15],
+  // v1.5 Eastern Manchuria -> Amur/Transbaikal -> Siberia -> Urals (~59.5°N)
+  [123.4, 41.8], [123.4, 43.4], [123.25, 45.0], [122.6, 47.4], [120.5, 49.4],
+  [116.5, 51.8], [112.0, 54.0], [107.0, 56.2], [101.0, 57.8], [94.0, 58.8],
+  [86.5, 59.3], [79.0, 59.5], [71.5, 59.6], [64.0, 59.6], [56.5, 59.6],
+  [49.0, 59.6], [42.0, 59.6], [35.5, 59.6],
+  // v1.7 Full Europe Coastline (Karelia -> Scandinavia -> Baltic -> North Sea -> Iberia -> Italy -> Balkans -> Greece -> Bosphorus West -> Romania)
+  ...EUROPE_COAST_LL,
+  // Black Sea North Coast (Danube Delta -> Odessa -> Perekop -> Crimea -> Kerch -> Azov -> Don -> Caucasus)
+  [29.8, 45.5], [30.7, 46.4], [32.3, 46.2], [33.7, 46.1],
+  [33.1, 45.5], [32.6, 45.2], [33.5, 44.5], [35.1, 44.8], [36.4, 45.3],
+  [35.4, 46.1], [37.4, 46.9], [39.1, 47.2], [38.2, 46.6], [37.5, 45.6],
+  [36.8, 45.1], [38.0, 44.5], [39.6, 43.6], [41.0, 42.9], [41.7, 41.6],
+  // v1.6 Anatolia Black Sea Coast (Batumi -> Trebizond -> Samsun -> Sinope -> Bosphorus East)
+  [39.72, 41.0], [38.4, 40.92], [36.35, 41.3], [35.15, 42.05], [33.0, 41.8],
+  [31.35, 41.3], [29.32, 41.22],
+  // Anatolia Marmara & Aegean Coast (Chalcedon -> Nicomedia -> Troy -> Smyrna -> Ephesus -> Bodrum)
+  [29.34, 40.95], [29.92, 40.75], [28.9, 40.4], [27.1, 40.38], [26.35, 39.85],
+  [26.35, 39.2], [26.85, 38.45], [27.15, 37.95], [27.4, 37.0],
+  // Southern Anatolia & Cilicia -> Levant (Antalya -> Anamur -> Tarsus -> Antioch -> Tripoli -> Acre -> Gaza)
+  [29.0, 36.65], [30.3, 36.2], [30.7, 36.88], [31.8, 36.55], [32.8, 36.05],
+  [34.0, 36.1], [35.2, 36.5], [36.15, 36.62], [35.8, 35.52], [35.85, 34.45],
+  [35.5, 33.9], [35.2, 33.27], [35.06, 32.9], [34.78, 32.1], [34.45, 31.5],
+  // Mediterranean Egypt (El-Arish -> Damietta -> Rosetta -> Alexandria -> Sallum ~25°E)
+  [33.8, 31.12], [32.5, 31.25], [31.85, 31.48], [31.25, 31.55], [30.45, 31.5],
+  [29.9, 31.22], [28.9, 31.1], [27.2, 31.35], [25.25, 31.6],
+  // v1.7 Maghreb / Ifriqiya / Morocco rim back to Egypt western border
+  ...MAGHREB_COAST_LL,
+  // Egypt Western & Nubian Border (~25°E south to ~21°N) -> West Red Sea Coast
+  [25.2, 29.0], [25.2, 26.2], [25.25, 22.8], [27.5, 21.8], [31.5, 21.8], [35.0, 21.6],
+  [37.2, 20.8], [36.5, 22.8], [35.3, 24.5], [34.25, 26.2], [32.95, 28.5],
+  // Gulf of Suez -> Sinai -> Gulf of Aqaba
+  [32.55, 29.95], [33.5, 28.5], [34.22, 27.72], [34.55, 28.05], [35.02, 29.55],
+  // East Red Sea (Hejaz -> Jeddah -> Yemen -> Bab-el-Mandeb ~12.6°N)
+  [34.85, 29.1], [35.4, 27.9], [36.5, 26.1], [37.9, 24.3], [38.9, 23.0],
+  [39.1, 21.5], [40.2, 19.6], [41.5, 17.6], [42.6, 15.6], [43.1, 13.7], [43.4, 12.62],
+  // Gulf of Aden & Oman Coast (Aden -> Mukalla -> Salalah -> Ras al-Hadd -> Muscat -> Musandam)
+  [45.0, 12.75], [46.5, 13.4], [49.2, 14.5], [52.1, 15.6], [54.2, 17.0],
+  [57.2, 18.8], [58.8, 20.5], [59.85, 22.55], [58.55, 23.6], [56.8, 25.1], [56.35, 26.25],
+  // Western Persian Gulf (Trucial -> Qatar -> Bahrain/Qatif -> Kuwait -> Shatt al-Arab)
+  [55.5, 25.4], [54.4, 24.5], [52.8, 24.2], [51.6, 24.6], [51.5, 25.45],
+  [51.2, 26.1], [50.85, 25.5], [50.68, 24.85], [50.12, 26.1], [49.75, 26.85], [48.65, 28.4], [47.95, 29.3], [48.45, 30.0],
   // Northern Persian Gulf coast (Abadan -> Bushehr -> Siraf -> Strait of Hormuz)
   [49.25, 30.1], [50.15, 29.85], [50.85, 28.95], [51.55, 27.95], [52.35, 27.6],
   [53.45, 27.08], [54.65, 26.62], [55.7, 26.92], [56.3, 27.12],
@@ -104,17 +176,59 @@ const MAINLAND_LL = [
   [57.05, 26.65], [57.45, 25.85], [58.35, 25.65], [59.35, 25.45], [60.6, 25.28],
 ];
 
+// Inland Seas & Major Lakes (carved out of province seeds & pick buffer!)
+const INLAND_SEAS_LL = {
+  caspian: [
+    [49.75, 40.4], [49.05, 39.65], [48.85, 38.85], [49.15, 37.85], [49.9, 37.05],
+    [50.95, 36.65], [52.15, 36.68], [53.35, 36.78], [53.85, 37.35], [54.1, 38.35],
+    [53.75, 39.35], [53.4, 40.35], [53.85, 41.25], [52.6, 42.3], [51.1, 43.3],
+    [50.35, 44.55], [51.2, 45.3], [52.85, 45.55], [53.15, 46.5], [51.8, 46.95],
+    [49.5, 46.65], [47.7, 45.85], [46.9, 44.8], [47.3, 43.55], [48.3, 42.1],
+    [49.15, 41.0],
+  ],
+  aral: [
+    [58.45, 43.75], [59.75, 43.45], [61.2, 43.65], [61.75, 44.85],
+    [61.55, 45.95], [60.6, 46.55], [59.35, 46.35], [58.55, 45.35],
+  ],
+  balkhash: [
+    [73.5, 45.25], [75.0, 45.65], [76.8, 46.2], [78.6, 46.4],
+    [79.05, 46.78], [77.6, 46.9], [75.5, 46.6], [73.9, 46.0], [73.25, 45.5],
+  ],
+  baikal: [
+    [103.8, 51.6], [105.0, 52.0], [106.8, 52.7], [108.4, 53.8],
+    [109.6, 55.2], [109.3, 55.75], [108.4, 54.6], [107.0, 53.4],
+    [105.4, 52.5], [103.7, 51.9],
+  ],
+};
+
 const LANKA_LL = [
   [80.02, 9.78], [80.52, 9.6], [80.98, 9.02], [81.28, 8.55], [81.72, 7.9],
   [81.86, 7.15], [81.62, 6.48], [81.05, 6.08], [80.5, 5.95], [80.12, 6.18],
   [79.88, 6.82], [79.78, 7.52], [79.82, 8.22], [79.75, 8.95], [79.88, 9.45]
 ];
 
+const CYPRUS_LL = [
+  [32.28, 35.12], [32.98, 34.64], [33.98, 34.96], [34.58, 35.68], [33.32, 35.42],
+];
+
 const MAINLAND_POLY = MAINLAND_LL.map(project);
 const LANKA_POLY = LANKA_LL.map(project);
+const CYPRUS_POLY = CYPRUS_LL.map(project);
+const ISLANDS_XY = ISLANDS_LL.map(isl => ({ id: isl.id, key: isl.key, name: isl.name, poly: isl.pts.map(project) }));
+const LAND_POLYS = [MAINLAND_POLY, LANKA_POLY, CYPRUS_POLY, ...ISLANDS_XY.map(i => i.poly)]; // 0..11
+const LANDMASS_META = [
+  { id: 0, key: 'mainland', poly: MAINLAND_POLY },
+  { id: 1, key: 'lanka', poly: LANKA_POLY },
+  { id: 2, key: 'cyprus', poly: CYPRUS_POLY },
+  ...ISLANDS_XY.map(i => ({ id: i.id, key: i.key, poly: i.poly })),
+];
+const INLAND_SEAS_XY = Object.fromEntries(
+  Object.entries(INLAND_SEAS_LL).map(([k, arr]) => [k, arr.map(project)])
+);
+const INLAND_SEAS_LIST = Object.values(INLAND_SEAS_XY);
 
 // ---------------------------------------------------------------------------
-// 3. MAJOR RIVERS (lon, lat) — Persia + Transoxiana + South Asia + Tibet + SE Asia
+// 3. MAJOR RIVERS (lon, lat) — Eurasia & Middle East
 // ---------------------------------------------------------------------------
 const RIVERS_LL = {
   // India & Pakistan Core
@@ -141,16 +255,23 @@ const RIVERS_LL = {
   Betwa: [[77.6, 23.1], [78.2, 24.4], [78.7, 25.4], [79.8, 25.9], [80.2, 25.9]],
   Kosi: [[87.1, 26.8], [86.8, 26.0], [87.2, 25.4]],
   // Afghanistan, Transoxiana & Khwarazm Rivers
-  AmuDarya: [[73.5, 37.0], [71.8, 36.8], [71.1, 37.6], [70.4, 38.0], [69.4, 37.1], [67.8, 37.1], [66.5, 37.2], [65.3, 37.0], [64.0, 38.3], [62.8, 39.2], [61.6, 40.3], [60.5, 41.3], [59.7, 42.1], [59.2, 42.9]],
-  SyrDarya: [[73.2, 40.9], [71.7, 40.6], [70.4, 40.3], [69.4, 40.2], [68.8, 41.0], [68.1, 42.0], [66.8, 42.6], [65.2, 43.1], [63.5, 43.4], [61.9, 43.4]],
+  AmuDarya: [[73.5, 37.0], [71.8, 36.8], [71.1, 37.6], [70.4, 38.0], [69.4, 37.1], [67.8, 37.1], [66.5, 37.2], [65.3, 37.0], [64.0, 38.3], [62.8, 39.2], [61.6, 40.3], [60.5, 41.3], [59.7, 42.1], [59.2, 43.45]],
+  SyrDarya: [[73.2, 40.9], [71.7, 40.6], [70.4, 40.3], [69.4, 40.2], [68.8, 41.0], [68.1, 42.0], [66.8, 42.6], [65.2, 43.1], [63.5, 43.8], [61.75, 45.1]],
   Zarafshan: [[69.8, 39.4], [68.4, 39.5], [67.0, 39.65], [65.8, 39.8], [64.4, 39.77], [63.6, 39.4]],
   Murghab: [[64.2, 35.4], [63.3, 36.1], [62.5, 36.9], [61.8, 37.6], [61.5, 38.1]],
+  // v1.6 Middle East, Caucasus, Mesopotamia, Levant & Egypt Rivers
+  Tigris: [[39.8, 38.4], [40.2, 37.9], [42.1, 37.2], [43.13, 36.34], [43.65, 34.6], [44.36, 33.31], [45.9, 32.5], [47.3, 31.5], [47.82, 30.51], [48.45, 30.0]],
+  Euphrates: [[39.6, 39.6], [38.5, 38.3], [38.0, 37.1], [38.0, 36.6], [39.0, 35.95], [40.15, 35.33], [41.2, 34.3], [43.1, 33.4], [44.4, 32.45], [45.3, 31.3], [46.5, 31.0], [47.5, 30.9], [47.82, 30.51]],
+  Nile: [[31.2, 21.9], [32.9, 24.09], [32.64, 25.68], [32.75, 26.15], [31.18, 27.18], [30.76, 28.1], [31.23, 30.05], [30.8, 30.9], [30.4, 31.42]],
+  NileEast: [[31.23, 30.05], [31.45, 30.6], [31.82, 31.42]],
+  Orontes: [[36.18, 34.0], [36.7, 34.72], [36.75, 35.13], [36.35, 35.85], [36.16, 36.2], [35.95, 36.05]],
+  Kura: [[42.8, 41.2], [44.1, 41.95], [44.8, 41.72], [46.35, 40.7], [47.8, 40.1], [49.0, 39.4]],
+  Jordan: [[35.62, 33.1], [35.58, 32.7], [35.55, 31.78]],
   // Persia & Azerbaijan Rivers
-  TigrisEdge: [[45.4, 34.4], [45.9, 33.4], [46.6, 32.4], [47.3, 31.5], [47.9, 30.8], [48.5, 30.0]],
   Karun: [[50.6, 32.1], [49.7, 31.8], [48.9, 31.3], [48.6, 30.5], [48.4, 30.0]],
   SefidRud: [[47.4, 36.2], [48.2, 36.5], [49.1, 36.7], [49.6, 37.2], [49.9, 37.4]],
   ZayandehRud: [[50.2, 32.6], [51.1, 32.6], [51.67, 32.65], [52.5, 32.5]],
-  Aras: [[44.6, 39.7], [45.6, 39.2], [46.7, 38.9], [47.8, 39.4], [48.9, 39.8]],
+  Aras: [[42.2, 39.9], [43.5, 40.1], [44.6, 39.7], [45.6, 39.2], [46.7, 38.9], [47.8, 39.4], [48.9, 39.8]],
   // Afghanistan & Balochistan / Khyber Rivers
   Helmand: [[68.1, 34.4], [66.5, 33.4], [65.1, 32.3], [64.3, 31.6], [64.0, 30.8], [63.2, 30.4], [62.2, 30.3], [61.8, 30.9]],
   Arghandab: [[67.6, 33.1], [66.4, 32.3], [65.5, 31.6], [64.3, 31.5]],
@@ -168,6 +289,24 @@ const RIVERS_LL = {
   Chindwin: [[96.2, 26.5], [95.3, 25.5], [94.88, 24.85], [94.45, 23.85], [94.3, 23.18], [95.12, 22.1], [95.22, 21.45]],
   Salween: [[94.8, 32.2], [96.8, 31.0], [98.2, 29.6], [98.8, 27.9], [98.8, 25.6], [98.65, 23.1], [97.9, 20.6], [97.62, 18.3], [97.62, 16.5]],
   Ping: [[99.0, 19.6], [98.98, 18.79], [99.0, 18.58], [99.12, 17.2], [99.5, 16.2], [100.1, 15.65]],
+  // v1.4 China & Inner Mongolia Rivers (Yellow, Yangtze, Pearl, Huai, Han, Liao)
+  Yellow: [[96.5, 34.8], [99.8, 35.1], [102.2, 36.1], [103.8, 36.05], [105.5, 37.5], [106.3, 38.5], [107.1, 40.3], [109.2, 40.5], [111.0, 40.1], [110.9, 38.0], [110.3, 34.6], [112.5, 34.8], [114.35, 34.85], [115.6, 35.8], [117.1, 36.8], [118.9, 37.75]],
+  Yangtze: [[94.5, 33.4], [97.2, 31.8], [99.3, 29.5], [100.1, 26.8], [102.2, 26.6], [104.6, 28.75], [106.55, 29.55], [108.4, 30.8], [111.3, 30.7], [112.9, 29.4], [114.3, 30.55], [116.0, 29.7], [117.2, 30.7], [118.78, 32.06], [119.45, 32.2], [120.8, 31.85], [121.8, 31.5]],
+  Pearl: [[104.5, 24.5], [106.6, 23.9], [108.4, 22.8], [110.1, 23.3], [111.3, 23.48], [112.5, 23.05], [113.26, 23.12], [113.8, 22.55]],
+  Huai: [[113.3, 32.4], [114.8, 32.3], [116.4, 32.55], [117.4, 32.95], [118.4, 33.2], [119.2, 33.7], [120.3, 34.25]],
+  Han: [[106.8, 33.1], [108.9, 32.7], [110.8, 32.4], [112.15, 32.02], [113.3, 30.9], [114.28, 30.57]],
+  Liao: [[118.8, 42.3], [120.6, 43.2], [122.4, 43.5], [123.3, 42.4], [123.2, 41.3], [122.15, 40.7]],
+  // v1.5 Kievan Rus', Volga, Steppe & Siberian Rivers (Volga, Don, Dnieper, Ural, Irtysh, Ob)
+  Volga: [[32.4, 57.2], [35.9, 56.85], [38.8, 58.0], [41.0, 57.75], [44.0, 56.3], [47.2, 56.1], [49.1, 55.75], [49.05, 54.95], [50.1, 53.2], [48.4, 52.8], [46.0, 51.5], [44.5, 48.7], [46.5, 47.4], [48.0, 46.3]],
+  Kama: [[53.8, 58.4], [56.25, 58.0], [53.8, 56.3], [52.0, 55.7], [49.25, 55.3]],
+  Don: [[38.3, 54.0], [39.2, 51.65], [41.2, 49.6], [43.5, 48.6], [42.1, 47.7], [39.7, 47.2]],
+  Dnieper: [[33.4, 55.8], [32.0, 54.78], [30.2, 53.9], [30.5, 51.8], [30.52, 50.45], [32.1, 49.4], [35.0, 48.45], [35.15, 47.8], [33.5, 46.8], [32.6, 46.6]],
+  Ural: [[59.2, 54.2], [58.5, 51.2], [55.1, 51.75], [51.37, 51.2], [51.8, 49.0], [51.9, 47.1]],
+  Irtysh: [[89.8, 47.5], [84.8, 48.0], [82.6, 49.95], [80.25, 50.4], [76.95, 52.28], [73.37, 54.98], [70.2, 56.8], [68.25, 58.2]],
+  Ob: [[86.0, 52.4], [83.75, 53.35], [82.9, 55.0], [80.5, 57.2], [76.6, 58.8], [72.0, 59.5]],
+  Onon: [[109.2, 48.9], [111.0, 49.0], [113.5, 49.8], [115.6, 51.0], [118.2, 51.9]],
+  // v1.7 Full Europe Rivers
+  ...EUR_RIVERS_LL,
 };
 
 // ---------------------------------------------------------------------------
@@ -230,12 +369,66 @@ export const KINGDOMS = [
   { id: 'azerbaijan', name: 'Tabriz Emirate', ruler: 'Aq Sunqur', title: 'Atabeg', color: '#487e52', gov: 'Mountain Sultanate', rel: 'Sunni', cul: 'Azeri', capitalHint: 'Tabriz', bonus: 'Silk Road & Citadels', adm: 4, dip: 4, mil: 5, desc: 'Atabeg frontier realm holding Tabriz, Maragha, and Ardabil between the Caspian shore and Anatolia.' },
   { id: 'alamut', name: 'Ismailis of Alamut', ruler: 'Hassan-i Sabbah', title: 'Dai', color: '#7a2944', gov: 'Monastic Federation', rel: 'Ismaili', cul: 'Persian', capitalHint: 'Alamut', bonus: 'Mountain Citadels & Intrigue', adm: 5, dip: 6, mil: 4, desc: 'Network of impregnable Alborz mountain strongholds centered at Alamut, defying the Great Seljuk sultanate.' },
   { id: 'hormuz', name: 'Kingdom of Hormuz', ruler: 'Dirham Kub', title: 'Shah', color: '#2c8a9e', gov: 'Coastal Emirate', rel: 'Sunni', cul: 'Persian', capitalHint: 'Hormuz', bonus: 'Maritime & Pearl Trade', adm: 4, dip: 6, mil: 3, desc: 'Thalassocratic Persian Gulf emirate taxing spices, pearls, and warhorses sailing between Oman, Hormuz, and Gujarat.' },
+  // --- v1.4 CHINA, MANCHURIA & NORTHERN STEPPE (7 New Historical 1100 CE Polities) ---
+  { id: 'song', name: 'Northern Song Empire', ruler: 'Huizong', title: 'Huangdi', color: '#c9a227', gov: 'Imperial Bureaucracy', rel: 'Confucian', cul: 'Han', capitalHint: 'Kaifeng', bonus: 'Tax, Porcelain & Tech', adm: 6, dip: 5, mil: 4, desc: 'Wealthiest empire on earth in 1100 CE, commanding Kaifeng, the Yangtze heartland, Chengdu, and maritime Quanzhou.' },
+  { id: 'liao', name: 'Liao Dynasty', ruler: 'Daozong', title: 'Huangdi', color: '#7c4d8f', gov: 'Imperial Sultanate', rel: 'Buddhist', cul: 'Khitan', capitalHint: 'Shangjing', bonus: 'Heavy Cavalry & Forts', adm: 4, dip: 5, mil: 6, desc: 'Khitan-led northern empire holding Manchuria, Shangjing, and the Sixteen Prefectures including Youzhou (Beijing).' },
+  { id: 'xia', name: 'Western Xia', ruler: 'Chongzong', title: 'Huangdi', color: '#387d6d', gov: 'Mountain Sultanate', rel: 'Buddhist', cul: 'Tangut', capitalHint: 'Xingqing', bonus: 'Silk Road & Desert War', adm: 4, dip: 4, mil: 5, desc: 'Tangut empire wedged between Song, Liao, and Tibet, dominating the Hexi Corridor and Ordos loop trade routes.' },
+  { id: 'dali', name: 'Dali Kingdom', ruler: 'Duan Zhengchun', title: 'King', color: '#c4536f', gov: 'Valley Kingdom', rel: 'Buddhist', cul: 'Bai', capitalHint: 'Dali', bonus: 'Mountain Defense & Tea', adm: 4, dip: 5, mil: 4, desc: 'Prosperous Bai-ruled Buddhist kingdom around Erhai Lake guarding the Tea Horse Road into Tibet and Burma.' },
+  { id: 'kerait', name: 'Kerait Khanate', ruler: 'Markus Buyruk', title: 'Khan', color: '#4d7799', gov: 'Steppe Confederacy', rel: 'Tengrist', cul: 'Mongol', capitalHint: 'Karabalgasun', bonus: 'Horse Archers & Morale', adm: 3, dip: 4, mil: 5, desc: 'Powerful central Mongolian steppe confederation ranging across the Orkhon and Selenga river pastures.' },
+  { id: 'tatar', name: 'Tatar Confederation', ruler: 'Kambuk Khan', title: 'Khan', color: '#8f5b3a', gov: 'Steppe Confederacy', rel: 'Tengrist', cul: 'Mongol', capitalHint: 'Buir Nur', bonus: 'Steppe Raiding & Cav', adm: 3, dip: 3, mil: 5, desc: 'Fierce eastern steppe horsemen patrolling the Hulun and Buir grasslands along Liao borders.' },
+  { id: 'ongud', name: 'Ongud Steppe', ruler: 'Alaqush', title: 'Khan', color: '#7d8a45', gov: 'Steppe Confederacy', rel: 'Tengrist', cul: 'Mongol', capitalHint: 'Olun Sume', bonus: 'Border Patrol & Caravans', adm: 3, dip: 4, mil: 4, desc: 'Frontier Turkic-Mongol horsemen guarding the northern arc of the Yin Mountains above the Ordos bend.' },
+  // --- v1.5 EURASIAN STEPPE, VOLGA & KIEVAN RUS' (5 New Historical 1100 CE Polities) ---
+  { id: 'rus', name: "Kievan Rus'", ruler: 'Sviatopolk II', title: 'Grand Prince', color: '#b53838', gov: 'Feudal Mandala', rel: 'Orthodox', cul: 'East Slavic', capitalHint: 'Kiev', bonus: 'River Trade & Infantry', adm: 5, dip: 5, mil: 5, desc: 'Federation of Orthodox principalities anchored at Kiev, Novgorod, and Vladimir-Suzdal along the Dnieper-Volga amber and fur routes.' },
+  { id: 'cuman', name: 'Cuman-Kipchak', ruler: 'Bonyak Khan', title: 'Khan', color: '#9e7e34', gov: 'Steppe Confederacy', rel: 'Tengrist', cul: 'Kipchak', capitalHint: 'Sharukan', bonus: 'Horse Archers & Raiding', adm: 3, dip: 4, mil: 6, desc: 'Vast Turkic nomadic confederation commanding the Desht-i Kipchak from the Dnieper and Don across the Caspian north to the Irtysh.' },
+  { id: 'volga_bulgar', name: 'Volga Bulgaria', ruler: 'Shamun Khan', title: 'Emir', color: '#2b855e', gov: 'Merchant Monarchy', rel: 'Sunni', cul: 'Bulgar', capitalHint: 'Bolgar', bonus: 'Fur Trade & River Ports', adm: 5, dip: 5, mil: 4, desc: 'Prosperous Islamic trading state at the Volga-Kama confluence linking Rus’ silver and Baltic amber with Khwarazm and Persia.' },
+  { id: 'khamag', name: 'Khamag Mongol', ruler: 'Khabul Khan', title: 'Khan', color: '#3c6496', gov: 'Steppe Confederacy', rel: 'Tengrist', cul: 'Mongol', capitalHint: 'Deluun Boldog', bonus: 'Steppe Cavalry & Morale', adm: 3, dip: 4, mil: 6, desc: 'Emerging Borjigin-led Mongol tribal confederation ranging across the Onon, Kherlen, and Burkhan Khaldun valleys.' },
+  { id: 'naiman', name: 'Naiman Khanate', ruler: 'Inanch Bilge', title: 'Khan', color: '#7e5a8c', gov: 'Steppe Confederacy', rel: 'Tengrist', cul: 'Turkic', capitalHint: 'Baliklig', bonus: 'Mountain Horse & Craft', adm: 4, dip: 4, mil: 5, desc: 'Literate western Mongolian-Turkic khanate dominating the Altai passes, upper Irtysh meadows, and western steppe trails.' },
+  // --- v1.6 ANATOLIA, LEVANT, ARABIA, EGYPT & CAUCASUS (9 New Historical 1100 CE Polities) ---
+  { id: 'byzantium', name: 'Byzantine Empire', ruler: 'Alexios I Komnenos', title: 'Basileus', color: '#78295c', gov: 'Imperial Bureaucracy', rel: 'Orthodox', cul: 'Greek', capitalHint: 'Constantinople', bonus: 'Forts, Navy & Diplomacy', adm: 6, dip: 6, mil: 5, desc: 'Restored Roman Empire holding Constantinople, the Aegean coast, Cyprus, and Trebizond in the wake of the First Crusade.' },
+  { id: 'rum', name: 'Sultanate of Rum', ruler: 'Kilij Arslan I', title: 'Sultan', color: '#c76b36', gov: 'Imperial Sultanate', rel: 'Sunni', cul: 'Turkic', capitalHint: 'Iconium', bonus: 'Horse Archers & Caravans', adm: 4, dip: 4, mil: 6, desc: 'Seljuk Anatolian sultanate centered at Iconium (Konya), guarding the central plateau passes between Constantinople and Syria.' },
+  { id: 'danishmend', name: 'Danishmendids', ruler: 'Danishmend Gazi', title: 'Malik', color: '#4b7a5e', gov: 'Mountain Sultanate', rel: 'Sunni', cul: 'Turkic', capitalHint: 'Sebasteia', bonus: 'Frontier Ghazis & Hills', adm: 4, dip: 3, mil: 6, desc: 'Fierce Turkmen dynasty of Sebasteia (Sivas), Amasya, and Malatya contesting northeastern Anatolia with both Byzantium and the Crusaders.' },
+  { id: 'jerusalem', name: 'Kingdom of Jerusalem', ruler: 'Baldwin I', title: 'King', color: '#e3c86f', gov: 'Crusader Realm', rel: 'Catholic', cul: 'Frankish', capitalHint: 'Jerusalem', bonus: 'Heavy Knights & Forts', adm: 4, dip: 5, mil: 6, desc: 'Newly founded Latin kingdom (1099–1100 CE) holding Jerusalem, Jaffa, Acre, and the Levantine coast in the shadow of the First Crusade.' },
+  { id: 'edessa', name: 'County of Edessa', ruler: 'Baldwin II', title: 'Count', color: '#c4493b', gov: 'Crusader Realm', rel: 'Catholic', cul: 'Frankish', capitalHint: 'Edessa', bonus: 'Stone Citadels & Lancers', adm: 4, dip: 4, mil: 5, desc: 'First Crusader state (1098 CE), guarding the upper Euphrates crossings between Armenian Cilicia, Aleppo, and Mosul.' },
+  { id: 'abbasid', name: 'Abbasid Caliphate', ruler: 'Al-Mustazhir', title: 'Caliph', color: '#375955', gov: 'Imperial Sultanate', rel: 'Sunni', cul: 'Arab', capitalHint: 'Baghdad', bonus: 'Scholarship, Tax & Trade', adm: 6, dip: 5, mil: 4, desc: 'Prestigious Sunni Caliphate seated at Baghdad along the Tigris and Euphrates, nexus of Mesopotamian agriculture and Gulf commerce.' },
+  { id: 'fatimid', name: 'Fatimid Caliphate', ruler: "Al-Musta'li", title: 'Caliph', color: '#1f854d', gov: 'Imperial Thalassocracy', rel: 'Ismaili', cul: 'Arab', capitalHint: 'Cairo', bonus: 'Nile Tax, Trade & Fleet', adm: 6, dip: 5, mil: 5, desc: 'Wealthy Ismaili Caliphate ruling Cairo, the fertile Nile valley, Alexandria, Sinai, Ascalon, and the Red Sea Hejaz ports.' },
+  { id: 'georgia', name: 'Kingdom of Georgia', ruler: 'David IV', title: 'Mepe', color: '#9e3535', gov: 'Mountain Kingdom', rel: 'Orthodox', cul: 'Georgian', capitalHint: 'Kutaisi', bonus: 'Caucasus Defense & Zeal', adm: 5, dip: 4, mil: 6, desc: 'Resurgent Christian kingdom under David the Builder uniting western Georgia and poised to reclaim Tbilisi and the Kura valley.' },
+  { id: 'armenia', name: 'Armenian Cilicia', ruler: 'Constantine I', title: 'Baron', color: '#b87638', gov: 'Mountain Kingdom', rel: 'Orthodox', cul: 'Armenian', capitalHint: 'Sis', bonus: 'Alpine Forts & Trade', adm: 4, dip: 5, mil: 4, desc: 'Rupenid Armenian lordships nestled in the Taurus mountains above Cilicia and eastern Armenian strongholds around Ani and Lake Van.' },
+  // --- v1.7 FULL EUROPE & MAGHREB (14 New Historical 1100 CE Polities) ---
+  ...EUR_KINGDOMS,
 ];
 
 // ---------------------------------------------------------------------------
-// 5. HISTORICAL REGIONS + ANCHOR CITIES (1,420 TOTAL: 1,100 + 320 Persia/Oxus!)
+// 5. HISTORICAL REGIONS + ANCHOR CITIES (3,090 TOTAL: 2,420 + 670 Europe & Maghreb!)
 // ---------------------------------------------------------------------------
 const REGIONS = [
+  // v1.7 NEW FULL EUROPE, MEDITERRANEAN ISLANDS & MAGHREB RIM (+670 Provinces!)
+  ...EUR_REGIONS,
+
+  // v1.6 NEW ANATOLIA, LEVANT, MESOPOTAMIA, ARABIA, EGYPT & CAUCASUS (+300 Provinces!)
+  { id: 'anatolia_rum', name: 'Anatolia & Rum', count: 55, box: [26.4, 36.3, 41.2, 41.9], owner: 'rum', rel: 'Sunni', cul: 'Turkic', trade: 'anatolia', goods: ['Silk', 'Horses', 'Iron', 'Wheat', 'Carpets'] },
+  { id: 'levant_syria', name: 'Levant & Syria', count: 45, box: [34.4, 30.8, 40.6, 37.6], owner: 'jerusalem', rel: 'Sunni', cul: 'Arab', trade: 'levant', goods: ['Silk', 'Spices', 'Olive Oil', 'Glass', 'Raisins'] },
+  { id: 'mesopotamia_iraq', name: 'Mesopotamia & Iraq', count: 50, box: [40.2, 29.4, 48.3, 37.6], owner: 'abbasid', rel: 'Sunni', cul: 'Arab', trade: 'baghdad', goods: ['Dates', 'Wheat', 'Carpets', 'Paper', 'Cotton'] },
+  { id: 'arabia_hejaz', name: 'Arabia, Hejaz & Yemen', count: 55, box: [35.2, 12.8, 59.4, 30.6], owner: 'abbasid', rel: 'Sunni', cul: 'Arab', trade: 'redsea', goods: ['Incense', 'Dates', 'Pearls', 'Horses', 'Spices'] },
+  { id: 'egypt_nile', name: 'Egypt & Nile Valley', count: 55, box: [25.4, 21.9, 36.8, 31.4], owner: 'fatimid', rel: 'Ismaili', cul: 'Arab', trade: 'alexandria', goods: ['Wheat', 'Cotton', 'Glass', 'Spices', 'Gold'] },
+  { id: 'caucasus_armenia', name: 'Caucasus & Armenia', count: 40, box: [39.8, 38.2, 48.9, 44.2], owner: 'georgia', rel: 'Orthodox', cul: 'Georgian', trade: 'anatolia', goods: ['Iron', 'Silk', 'Raisins', 'Wool', 'Horses'] },
+
+  // v1.5 NEW EURASIAN STEPPE, VOLGA, RUS' & SIBERIA REGIONS (+250 Provinces!)
+  { id: 'cuman_kipchak_steppe', name: 'Desht-i Kipchak Steppe', count: 65, box: [32.0, 43.2, 81.5, 53.2], owner: 'cuman', rel: 'Tengrist', cul: 'Kipchak', trade: 'steppe', goods: ['Horses', 'Wool', 'Salt', 'Wheat', 'Iron'] },
+  { id: 'volga_bulgaria', name: 'Volga Bulgaria & Kama', count: 50, box: [41.8, 51.0, 56.5, 58.6], owner: 'volga_bulgar', rel: 'Sunni', cul: 'Bulgar', trade: 'volga', goods: ['Furs', 'Wheat', 'Iron', 'Timber', 'Horses'] },
+  { id: 'kievan_rus', name: "Kievan Rus'", count: 55, box: [26.3, 46.6, 43.2, 59.3], owner: 'rus', rel: 'Orthodox', cul: 'East Slavic', trade: 'rus', goods: ['Furs', 'Amber', 'Timber', 'Wheat', 'Iron'] },
+  { id: 'mongol_northern_steppe', name: 'Northern Mongol Steppe', count: 50, box: [80.0, 44.8, 121.8, 55.8], owner: 'khamag', rel: 'Tengrist', cul: 'Mongol', trade: 'hexi', goods: ['Horses', 'Furs', 'Wool', 'Gold', 'Iron'] },
+  { id: 'ural_siberia_edge', name: 'Urals & West Siberia', count: 30, box: [53.2, 51.8, 86.5, 59.3], owner: 'volga_bulgar', rel: 'Tengrist', cul: 'Kipchak', trade: 'steppe', goods: ['Furs', 'Iron', 'Copper', 'Timber', 'Gold'] },
+
+  // v1.4 NEW CHINA, MANCHURIA & STEPPE REGIONS (+450 Provinces!)
+  { id: 'north_china_yellow', name: 'North China & Yellow River', count: 75, box: [108.6, 33.0, 122.4, 39.8], owner: 'song', rel: 'Confucian', cul: 'Han', trade: 'yellow', goods: ['Silk', 'Wheat', 'Iron', 'Porcelain', 'Cotton'] },
+  { id: 'yangtze_jiangnan', name: 'Yangtze & Jiangnan', count: 80, box: [110.2, 26.2, 121.8, 33.8], owner: 'song', rel: 'Confucian', cul: 'Han', trade: 'jiangnan', goods: ['Rice', 'Silk', 'Porcelain', 'Tea', 'Paper'] },
+  { id: 'sichuan_basin', name: 'Sichuan Basin', count: 50, box: [101.8, 27.6, 110.2, 33.6], owner: 'song', rel: 'Confucian', cul: 'Han', trade: 'jiangnan', goods: ['Silk', 'Tea', 'Salt', 'Rice', 'Iron'] },
+  { id: 'south_china_lingnan', name: 'Lingnan & Fujian Coast', count: 60, box: [104.2, 20.6, 120.2, 27.4], owner: 'song', rel: 'Confucian', cul: 'Han', trade: 'pearl', goods: ['Porcelain', 'Silk', 'Spices', 'Tea', 'Rice'] },
+  { id: 'yunnan_dali', name: 'Yunnan & Dali', count: 45, box: [98.2, 21.4, 106.4, 28.4], owner: 'dali', rel: 'Buddhist', cul: 'Bai', trade: 'irrawaddy', goods: ['Tea', 'Copper', 'Jade', 'Horses', 'Elephants'] },
+  { id: 'western_xia_gansu', name: 'Western Xia & Hexi', count: 45, box: [92.6, 34.4, 109.2, 41.8], owner: 'xia', rel: 'Buddhist', cul: 'Tangut', trade: 'hexi', goods: ['Horses', 'Jade', 'Wool', 'Salt', 'Silk'] },
+  { id: 'liao_manchuria', name: 'Liao & Manchuria', count: 50, box: [113.2, 39.2, 123.3, 46.1], owner: 'liao', rel: 'Buddhist', cul: 'Khitan', trade: 'yellow', goods: ['Horses', 'Iron', 'Wool', 'Timber', 'Salt'] },
+  { id: 'inner_mongolia_steppe', name: 'Inner Mongolia & Steppe', count: 45, box: [96.2, 40.2, 119.2, 46.2], owner: 'kerait', rel: 'Tengrist', cul: 'Mongol', trade: 'hexi', goods: ['Horses', 'Wool', 'Salt', 'Iron', 'Jade'] },
+
   // v1.3 NEW PERSIA, KHORASAN & TRANSOXIANA REGIONS (+320 Provinces!)
   { id: 'khorasan_nishapur', name: 'Khorasan & Nishapur', count: 60, box: [53.8, 33.4, 62.6, 38.6], owner: 'seljuk', rel: 'Sunni', cul: 'Persian', trade: 'khorasan', goods: ['Silk', 'Turquoise', 'Carpets', 'Saffron', 'Horses'] },
   { id: 'transoxiana_sogdiana', name: 'Transoxiana & Sogdiana', count: 60, box: [62.4, 37.3, 73.6, 42.8], owner: 'karakhanid', rel: 'Sunni', cul: 'Turkic', trade: 'samarkand', goods: ['Silk', 'Carpets', 'Horses', 'Paper', 'Lapis'] },
@@ -290,8 +483,8 @@ const REGIONS = [
   { id: 'lanka', name: 'Lanka (Taprobane)', count: 10, box: [79.8, 6.0, 81.8, 9.7], owner: 'lanka', rel: 'Buddhist', cul: 'Sinhalese', trade: 'coromandel', goods: ['Gems', 'Spices', 'Pearls', 'Elephants', 'Ivory'], isLanka: true },
 ];
 
-// Check sum == 1420
-const TARGET_PROVS = 1420;
+// Check sum == 2420
+const TARGET_PROVS = 3090;
 const totalTarget = REGIONS.reduce((s, r) => s + r.count, 0);
 if (totalTarget !== TARGET_PROVS) {
   throw new Error(`Region counts sum to ${totalTarget}, expected ${TARGET_PROVS}`);
@@ -769,10 +962,314 @@ const ANCHORS = [
   ['Nakhchivan', 45.41, 39.21, 'azerbaijan_tabriz', 'azerbaijan', false, false, false, 4],
   ['Ganja', 46.36, 40.68, 'azerbaijan_tabriz', 'azerbaijan', false, false, false, 5],
   ['Kermanshah', 47.07, 34.31, 'azerbaijan_tabriz', 'seljuk', false, false, false, 4],
+
+  // --- v1.4 NORTH CHINA & YELLOW RIVER (Song heartland + Liao southern border) ---
+  ['Kaifeng', 114.35, 34.8, 'north_china_yellow', 'song', true, true, false, 9],
+  ['Luoyang', 112.45, 34.62, 'north_china_yellow', 'song', false, true, false, 8],
+  ['Changan', 108.94, 34.27, 'north_china_yellow', 'song', false, true, false, 7],
+  ['Daming', 115.15, 36.28, 'north_china_yellow', 'song', false, false, false, 6],
+  ['Taiyuan', 112.55, 37.87, 'north_china_yellow', 'song', false, false, false, 6],
+  ['Jinan', 117.0, 36.65, 'north_china_yellow', 'song', false, false, false, 6],
+  ['Qingzhou', 118.48, 36.68, 'north_china_yellow', 'song', false, false, false, 5],
+  ['Dengzhou', 120.75, 37.81, 'north_china_yellow', 'song', false, false, true, 5],
+  ['Zhending', 114.57, 38.14, 'north_china_yellow', 'song', false, false, false, 5],
+  ['Cangzhou', 116.84, 38.3, 'north_china_yellow', 'song', false, false, true, 4],
+  ['Yanzhou', 116.83, 35.55, 'north_china_yellow', 'song', false, true, false, 5],
+  ['Xuzhou', 117.28, 34.2, 'north_china_yellow', 'song', false, false, false, 5],
+  ['Shangqiu', 115.65, 34.41, 'north_china_yellow', 'song', false, false, false, 5],
+  ['Zhengzhou', 113.63, 34.75, 'north_china_yellow', 'song', false, false, false, 4],
+  ['Hejian', 116.1, 38.44, 'north_china_yellow', 'song', false, false, false, 4],
+  ['Yizhou', 118.35, 35.1, 'north_china_yellow', 'song', false, false, false, 4],
+
+  // --- v1.4 YANGTZE & JIANGNAN ---
+  ['Hangzhou', 120.15, 30.27, 'yangtze_jiangnan', 'song', false, true, true, 8],
+  ['Suzhou', 120.58, 31.3, 'yangtze_jiangnan', 'song', false, false, true, 7],
+  ['Jiankang', 118.8, 32.06, 'yangtze_jiangnan', 'song', false, true, false, 8],
+  ['Yangzhou', 119.41, 32.39, 'yangtze_jiangnan', 'song', false, false, true, 7],
+  ['Ezhou', 114.3, 30.55, 'yangtze_jiangnan', 'song', false, false, false, 6],
+  ['Changsha', 112.94, 28.23, 'yangtze_jiangnan', 'song', false, true, false, 6],
+  ['Nanchang', 115.86, 28.68, 'yangtze_jiangnan', 'song', false, false, false, 6],
+  ['Mingzhou', 121.55, 29.87, 'yangtze_jiangnan', 'song', false, false, true, 7],
+  ['Wenzhou', 120.69, 28.0, 'yangtze_jiangnan', 'song', false, false, true, 5],
+  ['Huaiyin', 119.01, 33.61, 'yangtze_jiangnan', 'song', false, false, false, 5],
+  ['Hefei', 117.28, 31.86, 'yangtze_jiangnan', 'song', false, false, false, 5],
+  ['Runzhou', 119.45, 32.2, 'yangtze_jiangnan', 'song', false, false, false, 5],
+  ['Xiangyang', 112.12, 32.01, 'yangtze_jiangnan', 'song', false, false, false, 6],
+  ['Jiangling', 112.23, 30.33, 'yangtze_jiangnan', 'song', false, false, false, 5],
+  ['Yuezhou', 113.13, 29.36, 'yangtze_jiangnan', 'song', false, false, false, 5],
+  ['Jiujiang', 116.0, 29.7, 'yangtze_jiangnan', 'song', false, false, false, 5],
+
+  // --- v1.4 SICHUAN BASIN ---
+  ['Chengdu', 104.07, 30.67, 'sichuan_basin', 'song', false, true, false, 8],
+  ['Chongqing', 106.55, 29.56, 'sichuan_basin', 'song', false, false, false, 6],
+  ['Hanzhong', 107.02, 33.07, 'sichuan_basin', 'song', false, false, false, 5],
+  ['Mianzhou', 104.68, 31.47, 'sichuan_basin', 'song', false, false, false, 4],
+  ['Luzhou', 105.44, 28.87, 'sichuan_basin', 'song', false, false, false, 5],
+  ['Xuzhou Shu', 104.64, 28.75, 'sichuan_basin', 'song', false, false, false, 4],
+  ['Jiazhou', 103.76, 29.55, 'sichuan_basin', 'song', false, true, false, 4],
+  ['Langzhou', 105.97, 31.56, 'sichuan_basin', 'song', false, false, false, 4],
+  ['Kuizhou', 109.47, 31.02, 'sichuan_basin', 'song', false, false, false, 4],
+  ['Dazhou', 107.47, 31.21, 'sichuan_basin', 'song', false, false, false, 3],
+
+  // --- v1.4 SOUTH CHINA: LINGNAN & FUJIAN ---
+  ['Guangzhou', 113.26, 23.13, 'south_china_lingnan', 'song', false, false, true, 8],
+  ['Quanzhou', 118.68, 24.87, 'south_china_lingnan', 'song', false, true, true, 8],
+  ['Fuzhou', 119.3, 26.07, 'south_china_lingnan', 'song', false, false, true, 7],
+  ['Guilin', 110.29, 25.27, 'south_china_lingnan', 'song', false, true, false, 5],
+  ['Nanning', 108.37, 22.82, 'south_china_lingnan', 'song', false, false, false, 5],
+  ['Chaozhou', 116.62, 23.66, 'south_china_lingnan', 'song', false, false, true, 5],
+  ['Jianzhou Min', 118.32, 27.04, 'south_china_lingnan', 'song', false, false, false, 5],
+  ['Wuzhou', 111.28, 23.48, 'south_china_lingnan', 'song', false, false, false, 4],
+  ['Shaozhou', 113.6, 24.81, 'south_china_lingnan', 'song', false, true, false, 4],
+  ['Qinzhou', 108.65, 21.98, 'south_china_lingnan', 'song', false, false, true, 4],
+  ['Leizhou', 110.1, 20.91, 'south_china_lingnan', 'song', false, false, true, 3],
+
+  // --- v1.4 YUNNAN & DALI KINGDOM ---
+  ['Dali', 100.16, 25.69, 'yunnan_dali', 'dali', true, true, false, 7],
+  ['Shancheng', 102.71, 25.04, 'yunnan_dali', 'dali', false, true, false, 6],
+  ['Lijiang', 100.23, 26.86, 'yunnan_dali', 'dali', false, false, false, 4],
+  ['Tengchong', 98.49, 25.02, 'yunnan_dali', 'dali', false, false, false, 4],
+  ['Chuxiong', 101.53, 25.04, 'yunnan_dali', 'dali', false, false, false, 3],
+  ['Yongchang', 99.16, 25.11, 'yunnan_dali', 'dali', false, false, false, 4],
+  ['Jinghong', 100.8, 22.01, 'yunnan_dali', 'dali', false, false, false, 3],
+  ['Qujing', 103.8, 25.49, 'yunnan_dali', 'dali', false, false, false, 3],
+  ['Mengzi', 103.38, 23.36, 'yunnan_dali', 'dali', false, false, false, 3],
+
+  // --- v1.4 WESTERN XIA & HEXI CORRIDOR ---
+  ['Xingqing', 106.27, 38.47, 'western_xia_gansu', 'xia', true, true, false, 7],
+  ['Liangzhou', 102.64, 37.93, 'western_xia_gansu', 'xia', false, true, false, 5],
+  ['Ganzhou', 100.45, 38.93, 'western_xia_gansu', 'xia', false, false, false, 5],
+  ['Jiuquan', 98.49, 39.73, 'western_xia_gansu', 'xia', false, false, false, 4],
+  ['Dunhuang', 94.66, 40.14, 'western_xia_gansu', 'xia', false, true, false, 6],
+  ['Xining', 101.78, 36.62, 'western_xia_gansu', 'xia', false, true, false, 5],
+  ['Lanzhou', 103.83, 36.06, 'western_xia_gansu', 'song', false, false, false, 5],
+  ['Lingzhou', 106.34, 38.1, 'western_xia_gansu', 'xia', false, false, false, 4],
+  ['Xiazhou', 108.9, 37.95, 'western_xia_gansu', 'xia', false, false, false, 4],
+  ['Shazhou', 94.9, 40.4, 'western_xia_gansu', 'xia', false, false, false, 3],
+
+  // --- v1.4 LIAO DYNASTY & MANCHURIA ---
+  ['Shangjing', 119.38, 43.96, 'liao_manchuria', 'liao', true, true, false, 7],
+  ['Youzhou', 116.4, 39.9, 'liao_manchuria', 'liao', false, true, false, 7],
+  ['Liaoyang', 122.85, 41.27, 'liao_manchuria', 'liao', false, false, false, 6],
+  ['Zhongjing', 119.29, 41.58, 'liao_manchuria', 'liao', false, false, false, 5],
+  ['Datong', 113.3, 40.08, 'liao_manchuria', 'liao', false, true, false, 5],
+  ['Shenzhou', 122.85, 41.8, 'liao_manchuria', 'liao', false, false, false, 5],
+  ['Jinzhou Liao', 121.13, 41.1, 'liao_manchuria', 'liao', false, false, true, 4],
+  ['Pingzhou', 118.88, 39.75, 'liao_manchuria', 'liao', false, false, true, 4],
+  ['Chifeng', 118.89, 42.26, 'liao_manchuria', 'liao', false, false, false, 4],
+  ['Jining', 113.12, 41.03, 'liao_manchuria', 'liao', false, false, false, 3],
+
+  // --- v1.4 INNER MONGOLIA & NORTHERN STEPPE ---
+  ['Karabalgasun', 102.66, 45.4, 'inner_mongolia_steppe', 'kerait', true, true, false, 5],
+  ['Buir Nur', 117.7, 45.8, 'inner_mongolia_steppe', 'tatar', true, false, false, 4],
+  ['Olun Sume', 110.45, 41.9, 'inner_mongolia_steppe', 'ongud', true, false, false, 4],
+  ['Khara-Khoto', 101.14, 41.77, 'inner_mongolia_steppe', 'xia', false, false, false, 4],
+  ['Hohhot', 111.75, 40.84, 'inner_mongolia_steppe', 'ongud', false, false, false, 4],
+  ['Baotou', 109.84, 40.66, 'inner_mongolia_steppe', 'ongud', false, false, false, 3],
+  ['Xilin Gol', 116.05, 43.93, 'inner_mongolia_steppe', 'tatar', false, false, false, 3],
+  ['Ordos', 109.78, 39.6, 'inner_mongolia_steppe', 'xia', false, false, false, 3],
+  ['Erenhot', 111.98, 43.65, 'inner_mongolia_steppe', 'kerait', false, false, false, 3],
+
+  // --- v1.5 KIEVAN RUS' (capital Kiev + Novgorod & Vladimir-Suzdal key cities) ---
+  ['Kiev', 30.52, 50.45, 'kievan_rus', 'rus', true, true, false, 8],
+  ['Novgorod', 31.27, 58.52, 'kievan_rus', 'rus', false, true, false, 7],
+  ['Vladimir', 40.41, 56.13, 'kievan_rus', 'rus', false, true, false, 6],
+  ['Suzdal', 40.45, 56.42, 'kievan_rus', 'rus', false, false, false, 5],
+  ['Chernigov', 31.29, 51.49, 'kievan_rus', 'rus', false, false, false, 6],
+  ['Pereyaslavl', 31.45, 50.07, 'kievan_rus', 'rus', false, false, false, 5],
+  ['Smolensk', 32.04, 54.78, 'kievan_rus', 'rus', false, false, false, 6],
+  ['Polotsk', 28.76, 55.49, 'kievan_rus', 'rus', false, true, false, 5],
+  ['Halych', 24.73, 49.12, 'kievan_rus', 'rus', false, false, false, 5],
+  ['Ryazan', 39.74, 54.62, 'kievan_rus', 'rus', false, false, false, 5],
+  ['Pskov', 28.33, 57.82, 'kievan_rus', 'rus', false, false, false, 5],
+  ['Rostov Veliky', 39.42, 57.19, 'kievan_rus', 'rus', false, true, false, 5],
+  ['Murom', 42.04, 55.57, 'kievan_rus', 'rus', false, false, false, 4],
+
+  // --- v1.5 VOLGA BULGARIA & KAMA ---
+  ['Bolgar', 49.06, 54.98, 'volga_bulgaria', 'volga_bulgar', true, true, false, 7],
+  ['Bilyar', 50.39, 54.99, 'volga_bulgaria', 'volga_bulgar', false, true, false, 6],
+  ['Suvar', 49.68, 54.66, 'volga_bulgaria', 'volga_bulgar', false, false, false, 5],
+  ['Kazan', 49.12, 55.79, 'volga_bulgaria', 'volga_bulgar', false, false, false, 5],
+  ['Jukatau', 50.65, 55.34, 'volga_bulgaria', 'volga_bulgar', false, false, false, 4],
+  ['Oshel', 48.72, 54.82, 'volga_bulgaria', 'volga_bulgar', false, false, false, 4],
+  ['Elabuga', 52.05, 55.76, 'volga_bulgaria', 'volga_bulgar', false, false, false, 4],
+  ['Ukek', 45.97, 51.45, 'volga_bulgaria', 'volga_bulgar', false, false, false, 4],
+  ['Samara Bend', 50.15, 53.2, 'volga_bulgaria', 'volga_bulgar', false, false, false, 3],
+
+  // --- v1.5 CUMAN-KIPCHAK CONFEDERATION (Desht-i Kipchak) ---
+  ['Sharukan', 36.68, 49.84, 'cuman_kipchak_steppe', 'cuman', true, false, false, 6],
+  ['Sarkel', 42.12, 47.7, 'cuman_kipchak_steppe', 'cuman', false, false, false, 5],
+  ['Saqsin', 48.03, 46.35, 'cuman_kipchak_steppe', 'cuman', false, true, false, 6],
+  ['Tmutarakan', 36.71, 45.22, 'cuman_kipchak_steppe', 'cuman', false, false, true, 5],
+  ['Cherson', 33.49, 44.61, 'cuman_kipchak_steppe', 'cuman', false, true, true, 5],
+  ['Sugdaea', 34.97, 44.84, 'cuman_kipchak_steppe', 'cuman', false, false, true, 4],
+  ['Saraishyq', 51.88, 47.52, 'cuman_kipchak_steppe', 'cuman', false, false, false, 5],
+  ['Jankent', 61.93, 45.62, 'cuman_kipchak_steppe', 'cuman', false, false, false, 4],
+  ['Sugrov', 37.8, 49.1, 'cuman_kipchak_steppe', 'cuman', false, false, false, 4],
+  ['Balikh Steppe', 68.4, 51.2, 'cuman_kipchak_steppe', 'cuman', false, false, false, 3],
+  ['Mangyshlak', 51.15, 43.65, 'cuman_kipchak_steppe', 'cuman', false, false, true, 3],
+  ['Qayaliq', 78.2, 45.5, 'cuman_kipchak_steppe', 'cuman', false, false, false, 4],
+  ['Sozaq', 68.45, 44.14, 'cuman_kipchak_steppe', 'cuman', false, false, false, 4],
+
+  // --- v1.5 NORTHERN MONGOL STEPPE (Khamag Mongol, Keraites & Naimans) ---
+  ['Deluun Boldog', 111.05, 49.02, 'mongol_northern_steppe', 'khamag', true, true, false, 6],
+  ['Burkhan Khaldun', 109.02, 48.78, 'mongol_northern_steppe', 'khamag', false, true, false, 5],
+  ['Kherlen Bars', 114.2, 48.05, 'mongol_northern_steppe', 'khamag', false, false, false, 4],
+  ['Chikoy', 108.5, 50.8, 'mongol_northern_steppe', 'khamag', false, false, false, 3],
+  ['Onon Ford', 115.2, 50.9, 'mongol_northern_steppe', 'khamag', false, false, false, 3],
+  ['Barguzin Fort', 109.6, 53.6, 'mongol_northern_steppe', 'khamag', false, false, false, 3],
+  ['Baliklig', 91.65, 47.98, 'mongol_northern_steppe', 'naiman', true, true, false, 6],
+  ['Zaisan', 84.87, 47.46, 'mongol_northern_steppe', 'naiman', false, false, false, 4],
+  ['Almaliq', 80.55, 44.2, 'mongol_northern_steppe', 'naiman', false, false, false, 5],
+  ['Uliastai North', 96.84, 47.74, 'mongol_northern_steppe', 'naiman', false, false, false, 4],
+  ['Selenga Ford', 106.5, 50.3, 'mongol_northern_steppe', 'kerait', false, false, false, 4],
+  ['Sarysu', 98.5, 49.8, 'mongol_northern_steppe', 'kerait', false, false, false, 4],
+  ['Barskoon', 77.6, 42.16, 'mongol_northern_steppe', 'karakhanid', false, false, false, 4],
+  ['Nerchinsk', 116.62, 51.97, 'mongol_northern_steppe', 'khamag', false, false, false, 3],
+
+  // --- v1.5 URALS & WEST SIBERIA ---
+  ['Perm', 56.25, 58.01, 'ural_siberia_edge', 'volga_bulgar', false, false, false, 5],
+  ['Cherdyn', 56.48, 60.0, 'ural_siberia_edge', 'volga_bulgar', false, false, false, 4],
+  ['Bashkurt', 55.97, 54.73, 'ural_siberia_edge', 'volga_bulgar', false, false, false, 4],
+  ['Chingi-Tura', 65.53, 57.15, 'ural_siberia_edge', 'cuman', false, false, false, 5],
+  ['Isker', 68.25, 58.2, 'ural_siberia_edge', 'naiman', false, false, false, 4],
+  ['Yugra', 74.5, 58.4, 'ural_siberia_edge', 'naiman', false, false, false, 3],
+  ['Qyzyl Jar', 69.15, 54.88, 'ural_siberia_edge', 'cuman', false, false, false, 3],
+  ['Yaik', 51.37, 51.23, 'ural_siberia_edge', 'cuman', false, false, false, 4],
+
+  // --- v1.6 ANATOLIA, BYZANTIUM, RUM & DANISHMENDIDS ---
+  // Thrace is now merged into the European mainland (landId = 0) across the Bosphorus from Asia!
+  ['Constantinople', 28.68, 41.04, 'anatolia_rum', 'byzantium', true, true, true, 9],
+  ['Adrianople', 26.55, 41.67, 'anatolia_rum', 'byzantium', false, false, false, 6],
+  ['Gallipoli', 26.58, 40.55, 'anatolia_rum', 'byzantium', false, false, true, 4],
+  ['Rodosto', 27.51, 41.0, 'anatolia_rum', 'byzantium', false, false, true, 4],
+  ['Nicomedia', 29.92, 40.77, 'anatolia_rum', 'byzantium', false, false, true, 5],
+  ['Nicaea', 29.72, 40.43, 'anatolia_rum', 'byzantium', false, true, false, 6],
+  ['Smyrna', 27.14, 38.42, 'anatolia_rum', 'byzantium', false, false, true, 6],
+  ['Ephesus', 27.34, 37.94, 'anatolia_rum', 'byzantium', false, true, true, 5],
+  ['Attaleia', 30.71, 36.89, 'anatolia_rum', 'byzantium', false, false, true, 5],
+  ['Trebizond', 39.72, 41.0, 'anatolia_rum', 'byzantium', false, false, true, 6],
+  ['Sinope', 35.15, 42.02, 'anatolia_rum', 'byzantium', false, false, true, 4],
+  ['Iconium', 32.48, 37.87, 'anatolia_rum', 'rum', true, true, false, 7],
+  ['Ancyra', 32.86, 39.93, 'anatolia_rum', 'rum', false, false, false, 5],
+  ['Caesarea', 35.48, 38.73, 'anatolia_rum', 'rum', false, false, false, 5],
+  ['Dorylaeum', 30.52, 39.78, 'anatolia_rum', 'rum', false, false, false, 4],
+  ['Philomelion', 31.42, 38.36, 'anatolia_rum', 'rum', false, false, false, 3],
+  ['Sebasteia', 37.02, 39.75, 'anatolia_rum', 'danishmend', true, false, false, 6],
+  ['Amasya', 35.83, 40.65, 'anatolia_rum', 'danishmend', false, false, false, 5],
+  ['Tokat', 36.55, 40.31, 'anatolia_rum', 'danishmend', false, false, false, 4],
+  ['Melitene', 38.31, 38.35, 'anatolia_rum', 'danishmend', false, false, false, 5],
+  ['Sis', 35.81, 37.44, 'anatolia_rum', 'armenia', true, false, false, 5],
+  ['Tarsus', 34.89, 36.92, 'anatolia_rum', 'armenia', false, false, true, 5],
+
+  // --- v1.6 LEVANT, CRUSADER STATES, CYPRUS & SYRIA ---
+  ['Nicosia', 33.38, 35.18, 'levant_syria', 'byzantium', false, false, false, 5, 2],
+  ['Limassol', 33.04, 34.68, 'levant_syria', 'byzantium', false, false, true, 4, 2],
+  ['Famagusta', 33.94, 35.12, 'levant_syria', 'byzantium', false, false, true, 4, 2],
+  ['Jerusalem', 35.22, 31.78, 'levant_syria', 'jerusalem', true, true, false, 8],
+  ['Jaffa', 34.75, 32.05, 'levant_syria', 'jerusalem', false, false, true, 5],
+  ['Acre', 35.07, 32.92, 'levant_syria', 'jerusalem', false, false, true, 6],
+  ['Bethlehem', 35.2, 31.7, 'levant_syria', 'jerusalem', false, true, false, 4],
+  ['Hebron', 35.1, 31.53, 'levant_syria', 'jerusalem', false, true, false, 4],
+  ['Antioch', 36.16, 36.2, 'levant_syria', 'jerusalem', false, true, true, 7],
+  ['Edessa', 38.79, 37.16, 'levant_syria', 'edessa', true, true, false, 6],
+  ['Turbessel', 37.39, 36.88, 'levant_syria', 'edessa', false, false, false, 4],
+  ['Samosata', 38.48, 37.58, 'levant_syria', 'edessa', false, false, false, 4],
+  ['Aleppo', 37.16, 36.2, 'levant_syria', 'seljuk', false, false, false, 7],
+  ['Damascus', 36.29, 33.51, 'levant_syria', 'seljuk', false, true, false, 8],
+  ['Homs', 36.71, 34.73, 'levant_syria', 'seljuk', false, false, false, 5],
+  ['Tripoli Levant', 35.85, 34.44, 'levant_syria', 'fatimid', false, false, true, 5],
+  ['Tyre', 35.2, 33.27, 'levant_syria', 'fatimid', false, false, true, 5],
+  ['Ascalon', 34.55, 31.66, 'levant_syria', 'fatimid', false, false, true, 5],
+
+  // --- v1.6 MESOPOTAMIA & IRAQ ---
+  ['Baghdad', 44.36, 33.31, 'mesopotamia_iraq', 'abbasid', true, true, false, 9],
+  ['Basra', 47.82, 30.51, 'mesopotamia_iraq', 'abbasid', false, false, true, 7],
+  ['Kufa', 44.4, 32.03, 'mesopotamia_iraq', 'abbasid', false, true, false, 5],
+  ['Wasit', 46.29, 32.19, 'mesopotamia_iraq', 'abbasid', false, false, false, 5],
+  ['Samarra', 43.88, 34.2, 'mesopotamia_iraq', 'abbasid', false, true, false, 5],
+  ['Tikrit', 43.68, 34.61, 'mesopotamia_iraq', 'abbasid', false, false, false, 4],
+  ['Mosul', 43.13, 36.34, 'mesopotamia_iraq', 'seljuk', false, false, false, 7],
+  ['Diyarbakir', 40.23, 37.91, 'mesopotamia_iraq', 'seljuk', false, false, false, 5],
+  ['Harran', 39.03, 36.86, 'mesopotamia_iraq', 'edessa', false, false, false, 4],
+  ['Raqqa', 39.02, 35.95, 'mesopotamia_iraq', 'seljuk', false, false, false, 5],
+  ['Najaf', 44.33, 32.0, 'mesopotamia_iraq', 'abbasid', false, true, false, 5],
+  ['Karbala', 44.02, 32.62, 'mesopotamia_iraq', 'abbasid', false, true, false, 5],
+  ['Hilla', 44.43, 32.47, 'mesopotamia_iraq', 'abbasid', false, false, false, 4],
+
+  // --- v1.6 ARABIA, HEJAZ, OMAN & YEMEN ---
+  ['Mecca', 39.82, 21.42, 'arabia_hejaz', 'fatimid', false, true, false, 8],
+  ['Medina', 39.61, 24.47, 'arabia_hejaz', 'fatimid', false, true, false, 7],
+  ['Jeddah', 39.17, 21.54, 'arabia_hejaz', 'fatimid', false, false, true, 5],
+  ['Yanbu', 38.06, 24.09, 'arabia_hejaz', 'fatimid', false, false, true, 4],
+  ['Taif', 40.41, 21.27, 'arabia_hejaz', 'fatimid', false, false, false, 4],
+  ['Tabuk', 36.58, 28.38, 'arabia_hejaz', 'fatimid', false, false, false, 3],
+  ['Aden', 45.03, 12.78, 'arabia_hejaz', 'fatimid', false, false, true, 6],
+  ['Sanaa', 44.21, 15.35, 'arabia_hejaz', 'abbasid', false, false, false, 5],
+  ['Zabid', 43.32, 14.2, 'arabia_hejaz', 'abbasid', false, false, false, 4],
+  ['Muscat', 58.59, 23.59, 'arabia_hejaz', 'abbasid', false, false, true, 5],
+  ['Sohar', 56.75, 24.36, 'arabia_hejaz', 'abbasid', false, false, true, 5],
+  ['Awal', 50.56, 26.22, 'arabia_hejaz', 'abbasid', false, false, true, 4],
+  ['Qatif', 50.0, 26.56, 'arabia_hejaz', 'abbasid', false, false, true, 4],
+  ['Hajr', 46.72, 24.64, 'arabia_hejaz', 'abbasid', false, false, false, 4],
+  ['Shibam', 48.63, 15.93, 'arabia_hejaz', 'abbasid', false, false, false, 3],
+  ['Dhofar', 54.09, 17.02, 'arabia_hejaz', 'abbasid', false, false, true, 4],
+
+  // --- v1.6 EGYPT & NILE VALLEY ---
+  ['Cairo', 31.23, 30.05, 'egypt_nile', 'fatimid', true, true, false, 9],
+  ['Alexandria', 29.92, 31.2, 'egypt_nile', 'fatimid', false, true, true, 8],
+  ['Damietta', 31.81, 31.42, 'egypt_nile', 'fatimid', false, false, true, 6],
+  ['Rosetta', 30.42, 31.4, 'egypt_nile', 'fatimid', false, false, true, 5],
+  ['Tinnis', 32.23, 31.2, 'egypt_nile', 'fatimid', false, false, true, 5],
+  ['Qulzum', 32.55, 29.97, 'egypt_nile', 'fatimid', false, false, true, 5],
+  ['Asyut', 31.18, 27.18, 'egypt_nile', 'fatimid', false, false, false, 5],
+  ['Qus', 32.76, 25.91, 'egypt_nile', 'fatimid', false, false, false, 5],
+  ['Aswan', 32.9, 24.09, 'egypt_nile', 'fatimid', false, false, false, 5],
+  ['Quseir', 34.28, 26.1, 'egypt_nile', 'fatimid', false, false, true, 4],
+  ['Aydhab', 36.48, 22.33, 'egypt_nile', 'fatimid', false, false, true, 4],
+  ['Fustat', 31.23, 30.0, 'egypt_nile', 'fatimid', false, false, false, 6],
+  ['Siwa', 25.52, 29.2, 'egypt_nile', 'fatimid', false, false, false, 3],
+  ['Kharga', 30.55, 25.44, 'egypt_nile', 'fatimid', false, false, false, 3],
+  ['Gaza', 34.47, 31.5, 'egypt_nile', 'fatimid', false, false, true, 5],
+
+  // --- v1.6 CAUCASUS, GEORGIA & ARMENIA ---
+  ['Kutaisi', 42.7, 42.27, 'caucasus_armenia', 'georgia', true, true, false, 6],
+  ['Tbilisi', 44.8, 41.72, 'caucasus_armenia', 'georgia', false, true, false, 6],
+  ['Ani', 43.57, 40.51, 'caucasus_armenia', 'armenia', false, true, false, 6],
+  ['Kars', 43.1, 40.6, 'caucasus_armenia', 'armenia', false, false, false, 5],
+  ['Dvin', 44.57, 40.0, 'caucasus_armenia', 'armenia', false, false, false, 4],
+  ['Erzurum', 41.27, 39.9, 'caucasus_armenia', 'armenia', false, false, false, 5],
+  ['Van', 43.38, 38.49, 'caucasus_armenia', 'armenia', false, false, false, 5],
+  ['Shamkir', 46.02, 40.83, 'caucasus_armenia', 'seljuk', false, false, false, 5],
+  ['Derbent', 48.29, 42.06, 'caucasus_armenia', 'seljuk', false, false, true, 5],
+  ['Mtskheta', 44.72, 41.84, 'caucasus_armenia', 'georgia', false, true, false, 4],
+  ['Batumi', 41.64, 41.64, 'caucasus_armenia', 'georgia', false, false, true, 4],
+  // --- v1.7 FULL EUROPE, BRITISH ISLES, MED ISLANDS, MAGHREB & MOSCOW ---
+  ...EUR_ANCHORS,
 ];
 
-// Regional syllables/names to guarantee 1,420 distinct authentic historical province names!
+// Regional syllables/names to guarantee 3,090 distinct authentic historical province names!
 const EXTRA_NAMES = {
+  ...EUR_EXTRA_NAMES,
+  anatolia_rum: ['Prusa', 'Cyzicus', 'Lampsacus', 'Pergamon', 'Phocaea', 'Magnesia', 'Sardis', 'Miletus', 'Halicarnassus', 'Tralles', 'Laodicea', 'Colossae', 'Myra', 'Side', 'Alanya', 'Anamur', 'Seleucia Cil', 'Adana', 'Anazarbus', 'Corycus', 'Lystra', 'Laranda', 'Tyana', 'Aksehir', 'Amorium', 'Kotyaion', 'Pessinus', 'Gordium', 'Aksaray', 'Nigde', 'Nevsehir', 'Malatya West', 'Kastamonu', 'Gangra', 'Amastris', 'Heraclea', 'Claudiopolis', 'Sangarius', 'Paphlagonia', 'Chaldia', 'Kerasous', 'Rize', 'Artvin', 'Zela', 'Comana', 'Neocaesarea', 'Koloneia', 'Divrigi', 'Kemah', 'Erzincan', 'Harput', 'Bayburt', 'Marash', 'Elbistan', 'Adiyaman'],
+  levant_syria: ['Latakia', 'Jabala', 'Tartus', 'Tortosa', 'Marqab', 'Krak', 'Byblos', 'Beirut', 'Sidon', 'Haifa', 'Caesarea Pal', 'Arsuf', 'Nablus', 'Ramla', 'Lydda', 'Tiberias', 'Nazareth', 'Safed', 'Beisan', 'Jericho', 'Kerak', 'Montreal', 'Hama', 'Apamea', 'Maarrat', 'Shaizar', 'Palmyra', 'Salamiya', 'Baalbek', 'Banyas', 'Bosra', 'Daraa', 'Jarash', 'Amman', 'Salt Levant', 'Manbij', 'Azaz', 'Marra', 'Qinnasrin', 'Barbalissos', 'Masyaf', 'Harem', 'Artah', 'Zerdana', 'Birejik'],
+  mesopotamia_iraq: ['Anbar', 'Hit', 'Haditha', 'Ana', 'Deir Zor', 'Qarqisiya', 'Sinjar', 'Tal Afar', 'Nisibis', 'Mardin', 'Midyat', 'Mayyafariqin', 'Amida', 'Cizre', 'Irbil', 'Kirkuk', 'Shahrizor', 'Hulwan', 'Khanaqin', 'Baquba', 'Diyala', 'Ctesiphon', 'Nahrawan', 'Kut', 'Amara', 'Qurna', 'Abadan', 'Uruk', 'Nasiriya', 'Samawa', 'Diwaniya', 'Fallujah', 'Baqiyya', 'Balad', 'Dujail', 'Al-Ukhaydir', 'Ayn Tamr', 'Ukhaidir', 'Shafatha', 'Tuz Khurmatu', 'Makhmur', 'Zakhov', 'Dohuk', 'Amadiya', 'Zakho', 'Badr', 'Mandali', 'Jalula', 'Qadisiyya', 'Suq Shuyukh'],
+  arabia_hejaz: ['Aqaba', 'Ayla', 'Al-Wajh', 'Rabigh', 'Jizan', 'Hali', 'Qunfudhah', 'Najran', 'Sadah', 'Marib', 'Taiz', 'Mokha', 'Ibb', 'Dhamar', 'Mukalla', 'Shihr', 'Sayun', 'Tarim', 'Salalah', 'Mirbat', 'Masirah', 'Sur Oman', 'Nizwa', 'Ibri', 'Buraimi', 'Julfar', 'Dibba', 'Khor Fakkan', 'Hajar', 'Qalaat Bahrain', 'Hasa', 'Hofuf', 'Jubail', 'Kuwait Bay', 'Kazima', 'Hafar', 'Buraydah', 'Unayzah', 'Hail', 'Tayma', 'Al-Ula', 'Khaybar', 'Fadak', 'Dumat', 'Sakaka', 'Arar', 'Rafha', 'Layla', 'Bisha', 'Abha', 'Khamis', 'Ranya', 'Aflaj', 'Dawadmi', 'Shaqra'],
+  egypt_nile: ['Sallum', 'Matruh', 'El-Alamein', 'Damanhur', 'Kafr Sheikh', 'Tanta', 'Mansura Egypt', 'Zagazig', 'Bilbeis', 'Pelusium', 'El-Arish', 'Rafah', 'Farama', 'Qantara', 'Heliopolis', 'Memphis', 'Giza', 'Faiyum', 'Beni Suef', 'Minya', 'Hermopolis', 'Akhmim', 'Sohag', 'Girga', 'Abydos', 'Dendera', 'Thebes', 'Esna', 'Edfu', 'Kom Ombo', 'Philae', 'Ibrim', 'Faras', 'Berenike', 'Safaga', 'Hurghada', 'Ras Gharib', 'Tor Sinai', 'St Catherine', 'Nakhl', 'Bahariya', 'Farafra', 'Dakhla', 'Baris', 'Selima', 'Wadi Allaqi', 'Wadi Natrun', 'Karanis', 'Oxyrhynchus', 'Antinoe', 'Armant', 'Al-Qasr', 'Shalateen', 'Halaib', 'Kolzoum North'],
+  caucasus_armenia: ['Sokhumi', 'Poti', 'Zugdidi', 'Gori', 'Akhaltsikhe', 'Akhalkalaki', 'Telavi', 'Sighnaghi', 'Rustavi', 'Bolnisi', 'Dmanisi', 'Lori', 'Alaverdi', 'Gyumri', 'Vagharshapat', 'Yerevan', 'Sevan', 'Goris', 'Kaghizman', 'Kars East', 'Ardahan', 'Artanudji', 'Olti', 'Igdir', 'Bayazid', 'Manzikert', 'Bitlis', 'Mush', 'Ahlat', 'Ercis', 'Shamkhor', 'Kabala', 'Sheki', 'Shusha', 'Quba', 'Makhachkala', 'Tarki', 'Kubachi', 'Khunzakh', 'Darial'],
+  cuman_kipchak_steppe: ['Balin', 'Oleshky', 'Sambatas', 'Korsun', 'Caffa', 'Kerch', 'Panticapaeum', 'Tamatarha', 'Azak', 'Tana', 'Voronezh Steppe', 'Buzuluk', 'Aksay', 'Kuma', 'Terek', 'Sunzha', 'Derbent North', 'Itil Delta', 'Krasny Yar', 'Cherny Yar', 'Enotaev', 'Kamyshin', 'Volga Bend', 'Khoper', 'Medveditsa', 'Donets', 'Kalmius', 'Mius', 'Samar Steppe', 'Orel Steppe', 'Vorskla', 'Sula', 'Ingul', 'Bug Steppe', 'Dniester Ford', 'Bender Steppe', 'Bozok', 'Ulytau', 'Betpak', 'Chu River', 'Talas', 'Ili Steppe', 'Emil', 'Alakol', 'Turgay', 'Irgiz', 'Emba', 'Sagiz', 'Uil', 'Hobda', 'Ilek', 'Orsk Steppe', 'Tobol South', 'Ishim', 'Nura', 'Korgalzhyn', 'Tengiz Steppe', 'Saryarka', 'Karkaraly', 'Bayanauyl', 'Zhayik', 'Muzbel', 'Aqtobe Steppe', 'Shalkar', 'Kyzylorda Steppe'],
+  volga_bulgaria: ['Tetyushi', 'Kresh', 'Sviyazhsk', 'Arsk', 'Alatyr', 'Cheboksary', 'Mari', 'Kozmodemyansk', 'Vyatka', 'Khlynov', 'Glazov', 'Sarapul', 'Chistopol', 'Menzelinsk', 'Bugulma', 'Buzdyak', 'Birsk', 'Belebey', 'Sterlitamak', 'Kungur', 'Solikamsk', 'Berezovka', 'Osa Kama', 'Okhansk', 'Votkinsk', 'Sarapul Bend', 'Nizhnekamsk', 'Almetyevsk', 'Syzran', 'Khvalynsk', 'Volsk', 'Balakovo', 'Pokrovsk', 'Krasny Kut', 'Kuznetsk', 'Penza', 'Saransk', 'Temnikov', 'Narushat', 'Kadom', 'Kasimov', 'Murom East', 'Gorokhovets', 'Balakhna', 'Nizhny', 'Kostroma East', 'Makaryev', 'Vetluga', 'Yaransk', 'Semenov'],
+  kievan_rus: ['Turov', 'Pinsk', 'Brest', 'Lutsk', 'Volodymyr', 'Kremenets', 'Peremyshl', 'Zvenyhorod', 'Terebovlia', 'Dorohochyn', 'Berestye', 'Minsk', 'Iziaslavl', 'Druck', 'Vitebsk', 'Orsha', 'Mogilev', 'Gomel', 'Lyubech', 'Oster', 'Vyshgorod', 'Belgorod Kiev', 'Vasylkiv', 'Kaniv', 'Korsun Rus', 'Putivl', 'Kursk', 'Rylsk', 'Sevsk', 'Trubchevsk', 'Starodub', 'Bryansk', 'Karachev', 'Mtsensk', 'Kozelsk', 'Kaluga', 'Mozhaysk', 'Volokolamsk', 'Tver', 'Torzhok', 'Vologda', 'Beloozero', 'Uglich', 'Yaroslavl', 'Kostroma', 'Galich Merya', 'Pereslavl Zal', 'Yuryev Polsky', 'Kolomna', 'Pronsk', 'Ladoga', 'Izborsk', 'Velikiye Luki', 'Staraya Russa', 'Kholm'],
+  mongol_northern_steppe: ['Onon Source', 'Ingoda', 'Shilka', 'Argun', 'Ergune', 'Dauria', 'Chita', 'Uda Valley', 'Barguzin', 'Olkhon', 'Angara', 'Bratsk', 'Irkut', 'Kyakhta', 'Darkhan North', 'Sukhbaatar North', 'Ulaangom', 'Bayannuur', 'Hovd Gol', 'Altai Tavan', 'Bayan Ulgii', 'Katon', 'Bukhtarma', 'Kurchum', 'Uba', 'Charysh', 'Biysk', 'Katun', 'Teleut', 'Kuznetsk Altai', 'Ob Forest', 'Yenisei', 'Tuva', 'Kyzyl', 'Abakan', 'Minusinsk', 'Sayan', 'Khakass', 'Buryat', 'Khori', 'Barghut', 'Oirat', 'Telengit', 'Uriankhai', 'Tatar North', 'Kerulen East', 'Halha', 'Tamsag', 'Numrug', 'Mungun'],
+  ural_siberia_edge: ['Vishera', 'Chusovaya', 'Sylva', 'Tagil', 'Tura River', 'Nitsa', 'Iset', 'Miass', 'Uy River', 'Tavda', 'Konda', 'Pelym', 'Lozva', 'Sosva', 'Vagai', 'Ishim North', 'Irtysh Bend', 'Tara', 'Irtysh Mid', 'Vasyugan', 'Kargat', 'Chany', 'Baraba', 'Om River', 'Narym', 'Siberian Taiga', 'Kazymsky', 'Tura East', 'Kama Upper', 'Ural Peak'],
+  north_china_yellow: ['Tongguan', 'Weinan', 'Xianyang', 'Baoji', 'Fengxiang', 'Huazhou', 'Shanzhou', 'Ruzhou', 'Xuchang', 'Bianzhou', 'Chenzhou', 'Yingtian', 'Bozhou', 'Caizhou', 'Weizhou', 'Huazhou Henan', 'Cizhou', 'Xingzhou', 'Zhaozhou', 'Dingzhou', 'Baoding', 'Xiongzhou', 'Bazhou', 'Mozhou', 'Yingzhou', 'Dezhou', 'Binzhou', 'Puzhou', 'Yunzhou', 'Qizhou', 'Zizhou', 'Chuzhou Lu', 'Laizhou', 'Weifang', 'Yantai', 'Wendeng', 'Jimo', 'Mizhi', 'Yanan', 'Qingyang', 'Pingliang', 'Tianshui', 'Longxi', 'Fuzhou Shaan', 'Tongzhou', 'Jincheng', 'Luzhou Shan', 'Pingyang', 'Puzhou Shan', 'Fenzhou', 'Xinzhou', 'Daizhou', 'Shuozhou', 'Yulin', 'Hengshan', 'Anyang', 'Hebi', 'Xinxiang', 'Jiaozuo', 'Jiyuan', 'Sanmenxia', 'Nanyang', 'Zhumadian', 'Luohe', 'Zhoukou', 'Puyang', 'Liaocheng', 'Taian', 'Linyi', 'Rizhao', 'Zaozhuang', 'Jining Lu', 'Heze', 'Xingtai', 'Handan'],
+  yangtze_jiangnan: ['Huzhou', 'Jiaxing', 'Shaoxing', 'Taizhou Zhe', 'Quzhou', 'Jinhua', 'Yanzhou Zhe', 'Chuzhou Zhe', 'Changzhou', 'Wuxi', 'Songjiang', 'Taicang', 'Nantong', 'Gaoyou', 'Baoying', 'Xuyi', 'Chuzhou Huai', 'Sizhou', 'Suzhou Huai', 'Shouchun', 'Luzhou Huai', 'Anqing', 'Chizhou', 'Xuancheng', 'Huizhou', 'Taiping', 'Wuhu', 'Maanshan', 'Tongling', 'Huangshan', 'Raozhou', 'Xinzhou Jiang', 'Fuzhou Jiang', 'Jizhou', 'Ganzhou Jiang', 'Yuanzhou', 'Ruizhou', 'Linjiang', 'Nankang', 'Qizhou Hu', 'Huangzhou', 'Suizhou', 'Anlu', 'Hanyang', 'Wuchang', 'Jingmen', 'Yichang', 'Enshi', 'Jingzhou', 'Shashi', 'Lizhou', 'Dingzhou Hu', 'Tanzhou', 'Hengzhou', 'Yongzhou', 'Chenzhou Hu', 'Daozhou', 'Shaozhou Hu', 'Qianzhou', 'Chenxi', 'Huaihua', 'Zhuzhou', 'Xiangtan', 'Yiyang', 'Loudi', 'Pingxiang', 'Yichun', 'Xinyu', 'Yingtan', 'Shangrao', 'Jingdezhen', 'Wuyuan', 'Tunxi', 'Qimen', 'Jianchang', 'Nanfeng', 'Dongtai', 'Yancheng', 'Suqian', 'Baimen'],
+  sichuan_basin: ['Pengzhou', 'Chongzhou', 'Qiongzhou', 'Meizhou', 'Ziyang', 'Neijiang', 'Zizhong', 'Rongzhou', 'Fushun', 'Hezhou', 'Suining', 'Nanchong', 'Guangan', 'Bazhong', 'Guangyuan', 'Jianzhou', 'Mianzhu', 'Deyang', 'Leshan', 'Emei', 'Yaan', 'Kangding', 'Luding', 'Xichang', 'Huili', 'Panzhihua', 'Yibin', 'Changning', 'Hejiang', 'Jiangjin', 'Fuling', 'Wanzhou', 'Fengjie', 'Wushan', 'Shizhu', 'Qianjiang', 'Youyang', 'Pengshui', 'Xiushan', 'Tongliang', 'Dazu', 'Yongchuan', 'Bishan', 'Qijiang', 'Nanchuan', 'Ankang', 'Shiquan', 'Yangxian', 'Ningqiang', 'Qingchuan'],
+  south_china_lingnan: ['Xinhui', 'Shunde', 'Dongguan', 'Huizhou Yue', 'Xunzhou', 'Meizhou Yue', 'Shantou', 'Jieyang', 'Shanwei', 'Qingyuan', 'Yingde', 'Lianzhou', 'Nanxiong', 'Zhaoqing', 'Deqing', 'Luoding', 'Yunfu', 'Maoming', 'Gaozhou', 'Huazhou Yue', 'Zhanjiang', 'Beihai', 'Hepu', 'Yulin Gui', 'Guigang', 'Laibin', 'Liuzhou', 'Rongshui', 'Hechi', 'Baise', 'Chongzuo', 'Longzhou', 'Pingxiang Gui', 'Hezhou Gui', 'Yongfu', 'Quanzhou Gui', 'Zhangzhou', 'Longyan', 'Dingzhou Min', 'Shaowu', 'Nanping', 'Sanming', 'Putian', 'Ningde', 'Fuan', 'Fuding', 'Gutian', 'Yongtai', 'Fuqing', 'Jinjiang', 'Tongan', 'Anxi', 'Dehua', 'Youxi', 'Shaxian', 'Chongan', 'Pucheng', 'Wuyi', 'Zhenhe', 'Dongning'],
+  yunnan_dali: ['Weishan', 'Heqing', 'Jianchuan', 'Eryuan', 'Xiangyun', 'Binchuan', 'Midian', 'Yaoan', 'Dayao', 'Yongren', 'Yuanmou', 'Wuding', 'Luquan', 'Fumin', 'Jinning', 'Chenggong', 'Yuxi', 'Tonghai', 'Heshun', 'Jianshui', 'Shiping', 'Gejiu', 'Kaiyuan', 'Mile', 'Luxi', 'Shilin', 'Luoping', 'Xuanwei', 'Huize', 'Zhaotong', 'Suijiang', 'Yiliang', 'Yanjin', 'Lincang', 'Gengma', 'Cangyuan', 'Puer', 'Mojiang', 'Simao', 'Menghai', 'Mengla', 'Ruili', 'Mangshi', 'Longchuan', 'Yingjiang'],
+  western_xia_gansu: ['Yumen', 'Guazhou', 'Anxi Hexi', 'Subei', 'Aksai', 'Jiayuguan', 'Gaotai', 'Linze', 'Shandan', 'Yongchang Hexi', 'Minqin', 'Gulang', 'Tianzhu', 'Yongdeng', 'Linxia', 'Hezhou Gan', 'Taozhou', 'Minzhou', 'Lintao', 'Dingxi', 'Huining', 'Jingyuan', 'Guyuan', 'Zhongwei', 'Wuzhong', 'Qingtongxia', 'Shizuishan', 'Alxa', 'Bayinhot', 'Ejin', 'Jinta', 'Haiyuan', 'Tongxin', 'Yanchi', 'Dingbian', 'Jingbian', 'Hengshan Xia', 'Shenmu', 'Fugu', 'Wuhai', 'Linhe', 'Huangyuan', 'Haidong', 'Ledu', 'Hualong'],
+  liao_manchuria: ['Zuzhou', 'Huaizhou', 'Qingzhou Liao', 'Keshikten', 'Bairin', 'Linxi', 'Ongniud', 'Aohan', 'Naiman', 'Kalaqin', 'Lingyuan', 'Jianping', 'Chaoyang', 'Fuxin', 'Beipiao', 'Yixian', 'Jinzhou West', 'Huludao', 'Suizhong', 'Shanhaiguan', 'Qinhuangdao', 'Luanzhou', 'Tangshan', 'Jizhou Liao', 'Baodi', 'Miyun', 'Huairou', 'Yanqing', 'Zhuozhou', 'Fangshan', 'Xuanhua', 'Huailai', 'Zhangjiakou', 'Yuzhou Liao', 'Yingzhou Liao', 'Hunyuan', 'Shanyin', 'Tianjin', 'Panjin', 'Anshan', 'Haicheng', 'Dalian', 'Dandong', 'Benxi', 'Fushun Liao', 'Tieling', 'Kaiyuan Liao', 'Siping', 'Tongliao', 'Hure'],
+  inner_mongolia_steppe: ['Avarga', 'Kherlen', 'Onon', 'Delger', 'Uliastai', 'Khovd', 'Altai Steppe', 'Uvs', 'Khuvsgul', 'Selenga', 'Orkhon', 'Tuul', 'Tsetserleg', 'Bayankhongor', 'Arvaikheer', 'Mandalgovi', 'Sainshand', 'Dalanzadgad', 'Baruun-Urt', 'Choibalsan', 'Undurkhaan', 'Zuunmod', 'Darkhan', 'Erdenet', 'Bulgan', 'Murun', 'Khalkhin', 'Khentii', 'Sukhbaatar', 'Dornod', 'Dornogovi', 'Umnugovi', 'Govi-Altai', 'Zavkhan', 'Darhad', 'Ulaan', 'Bayan', 'Chagan', 'Tsagaan', 'Khara', 'Borjigin', 'Merkid', 'Naiman West', 'Jalayir', 'Sunit'],
   khorasan_nishapur: ['Bayhaq', 'Juvayn', 'Isfarayin', 'Khabushan', 'Ustuva', 'Radkan', 'Jam', 'Khwaf', 'Zuzan', 'Turbat Jam', 'Kharjird', 'Zava', 'Buzjan', 'Bakharz', 'Mashhad', 'Kalat Naderi', 'Dargaz', 'Bojnurd', 'Shirvan', 'Jajarm', 'Azadvar', 'Davudabad', 'Shahrud', 'Mayamey', 'Astarabad', 'Kabud Jama', 'Bafq Khor', 'Tabas Gilaki', 'Ferdows', 'Boshruyeh', 'Deyhuk', 'Sarayan', 'Khezri', 'Gonabad', 'Bajestan', 'Kashmar', 'Torshiz', 'Bardaskan', 'Sangan', 'Taybad', 'Kariz', 'Fariman', 'Chenaran', 'Torqabeh', 'Quchan', 'Lutfabad', 'Kaka', 'Yolatan', 'Bayram Ali', 'Tejen', 'Kushk Steppe', 'Dandanaqan', 'Shalmi', 'Mayhana', 'Khorram', 'Bavanat East', 'Razi', 'Khaf', 'Jiristan', 'Alim'],
   transoxiana_sogdiana: ['Kermine', 'Paykand', 'Vardanzi', 'Rometan', 'Gijduvan', 'Nurata', 'Katta Kurgan', 'Dabusia', 'Panjakent', 'Ishtikhan', 'Zamin', 'Jizzakh', 'Shahrisabz', 'Karshi', 'Guzar', 'Sherabad', 'Baysun', 'Denau', 'Sariosiyo', 'Hisar', 'Dushanbe', 'Vakhsh', 'Khatlon', 'Kulob', 'Qubadiyan', 'Kurgan Teppe', 'Asht', 'Isfara', 'Kanibadam', 'Sokh', 'Kokand', 'Margilan', 'Namangan', 'Chust', 'Kasansay', 'Uzgen', 'Akhsikath', 'Ahangaran', 'Banakat', 'Sayram', 'Isfijab', 'Taraz', 'Turkistan', 'Sauran', 'Sygnak', 'Farab', 'Keles', 'Parkent', 'Angren', 'Piskent', 'Buka', 'Bekabad', 'Yangi Kurgan', 'Kyzyl Tepe', 'Navoi', 'Zarafshan', 'Aini', 'Garm', 'Karategin', 'Darvaz'],
   khwarazm_oxus: ['Kunya Urgench', 'Nukus', 'Beruni', 'Turtkul', 'Gurlen', 'Shavat', 'Mangit', 'Khodjeyli', 'Kungrad', 'Muynak', 'Mizdahkan', 'Kyzyl Kala', 'Toprak Kala', 'Ayaz Kala', 'Kavat Kala', 'Baghdat', 'Kosh Kupyr', 'Yangi Aryk', 'Khanka', 'Pitnak', 'Darganata', 'Lebap', 'Kerkis', 'Charjou', 'Sakhar', 'Farap', 'Karabek', 'Hojambaz', 'Atamurat', 'Koytendag', 'Sarykamish', 'Ustyurt', 'Barsa Kelmes', 'Barjikend', 'Kunya Merv', 'Akhal', 'Yangikent', 'Kyzylkum', 'Balkanabad', 'Kizyl Arvat', 'Bakharden', 'Geok Tepe', 'Shurakhan', 'Khoresm', 'Serdar'],
@@ -897,23 +1394,34 @@ function uniqueName(raw, fallbackPool, idx) {
   return finalN;
 }
 
+function isOnLand(pt, landId = 0) {
+  const poly = LAND_POLYS[landId] || MAINLAND_POLY;
+  if (!pointInPoly(pt, poly)) return false;
+  if (landId === 0) {
+    for (let i = 0; i < INLAND_SEAS_LIST.length; i++) {
+      if (pointInPoly(pt, INLAND_SEAS_LIST[i])) return false;
+    }
+  }
+  return true;
+}
+
 const regionCounts = Object.fromEntries(REGIONS.map(r => [r.id, 0]));
 const regionMap = Object.fromEntries(REGIONS.map(r => [r.id, r]));
 
 // Add anchors first
 for (const a of ANCHORS) {
-  const [name, lon, lat, regionId, ownerOverride, isCapital, isSacred, isPort, devBoost] = a;
+  const [name, lon, lat, regionId, ownerOverride, isCapital, isSacred, isPort, devBoost, landOverride] = a;
   const r = regionMap[regionId];
+  const landId = landOverride !== undefined ? landOverride : (r.isLanka ? 1 : 0);
   let [x, y] = project([lon, lat]);
-  const poly = r.isLanka ? LANKA_POLY : MAINLAND_POLY;
-  // Slightly nudge coastal anchors inside polygon if just barely outside
-  if (!pointInPoly([x, y], poly)) {
+  // Slightly nudge coastal/border/lakeshore anchors inside valid land if outside
+  if (!isOnLand([x, y], landId)) {
     let bestPt = [x, y], bestD = Infinity;
-    for (let rad = 2; rad <= 30 && bestD === Infinity; rad += 2) {
+    for (let rad = 2; rad <= 120 && bestD === Infinity; rad += 2) {
       for (let ang = 0; ang < 16; ang++) {
         const tx = x + Math.cos(ang * Math.PI / 8) * rad;
         const ty = y + Math.sin(ang * Math.PI / 8) * rad;
-        if (pointInPoly([tx, ty], poly)) {
+        if (isOnLand([tx, ty], landId)) {
           const d = distSq([x, y], [tx, ty]);
           if (d < bestD) { bestD = d; bestPt = [tx, ty]; }
         }
@@ -931,7 +1439,8 @@ for (const a of ANCHORS) {
     isSacred: !!isSacred,
     isPort: !!isPort,
     devBoost: devBoost || 0,
-    isLanka: !!r.isLanka,
+    isLanka: landId === 1,
+    landId,
     isAnchor: true,
     fixedOwner: !!ownerOverride,
   });
@@ -939,13 +1448,13 @@ for (const a of ANCHORS) {
 
 // Fill each region up to its target count using Poisson-like best-candidate sampling
 for (const r of REGIONS) {
-  const poly = r.isLanka ? LANKA_POLY : MAINLAND_POLY;
+  const landId = r.landId !== undefined ? r.landId : (r.isLanka ? 1 : 0);
   const [minLon, minLat, maxLon, maxLat] = r.box;
   const [x0, y1] = project([minLon, minLat]);
   const [x1, y0] = project([maxLon, maxLat]);
   const extraPool = EXTRA_NAMES[r.id] || [];
   let attempts = 0;
-  while (regionCounts[r.id] < r.count && attempts < 3500) {
+  while (regionCounts[r.id] < r.count && attempts < 4000) {
     attempts++;
     // Pick best of K random candidates inside the region box & landmass polygon
     const K = 20;
@@ -953,11 +1462,11 @@ for (const r of REGIONS) {
     for (let k = 0; k < K; k++) {
       const tx = x0 + rand() * (x1 - x0);
       const ty = y0 + rand() * (y1 - y0);
-      if (!pointInPoly([tx, ty], poly)) continue;
+      if (!isOnLand([tx, ty], landId)) continue;
       // Avoid crowding near existing seeds in the same island/mainland
       let minD2 = Infinity;
       for (const s of seeds) {
-        if (s.isLanka !== !!r.isLanka) continue;
+        if (s.landId !== landId) continue;
         const d2 = distSq([tx, ty], [s.x, s.y]);
         if (d2 < minD2) minD2 = d2;
       }
@@ -971,7 +1480,7 @@ for (const r of REGIONS) {
       const pad = 22;
       const tx = (x0 - pad) + rand() * ((x1 - x0) + 2 * pad);
       const ty = (y0 - pad) + rand() * ((y1 - y0) + 2 * pad);
-      if (pointInPoly([tx, ty], poly)) best = [tx, ty];
+      if (isOnLand([tx, ty], landId)) best = [tx, ty];
     }
     if (best) {
       const idx = regionCounts[r.id];
@@ -985,7 +1494,8 @@ for (const r of REGIONS) {
         isSacred: false,
         isPort: false,
         devBoost: 0,
-        isLanka: !!r.isLanka,
+        isLanka: landId === 1,
+        landId,
         isAnchor: false,
         fixedOwner: false,
       });
@@ -1060,9 +1570,9 @@ function computeVoronoiCells(pts) {
     const neighbors = [];
     for (let j = 0; j < pts.length; j++) {
       if (i === j) continue;
-      if (si.isLanka !== pts[j].isLanka) continue;
+      if (si.landId !== pts[j].landId) continue;
       const d2 = distSq([si.x, si.y], [pts[j].x, pts[j].y]);
-      if (d2 < 280 * 280) neighbors.push({ j, d2 });
+      if (d2 < 480 * 480) neighbors.push({ j, d2 });
     }
     neighbors.sort((u, v) => u.d2 - v.d2);
 
@@ -1081,11 +1591,10 @@ function computeVoronoiCells(pts) {
   }
 
   // Detect shared Voronoi edges by checking which neighbor bisector contains each edge midpoint
-  // (and ensuring the midpoint actually lies on land for cross-gulf safety!)
+  // (and ensuring the midpoint actually lies on land for cross-gulf/inland-sea safety!)
   for (let i = 0; i < pts.length; i++) {
     const cell = cells[i];
     const si = pts[i];
-    const landPoly = si.isLanka ? LANKA_POLY : MAINLAND_POLY;
     for (let e = 0; e < cell.length; e++) {
       const p1 = cell[e];
       const p2 = cell[(e + 1) % cell.length];
@@ -1099,7 +1608,7 @@ function computeVoronoiCells(pts) {
       const di = Math.hypot(mx - si.x, my - si.y);
       let bestDiff = 0.8;
       for (let j = 0; j < pts.length; j++) {
-        if (i === j || pts[j].isLanka !== si.isLanka) continue;
+        if (i === j || pts[j].landId !== si.landId) continue;
         const dj = Math.hypot(mx - pts[j].x, my - pts[j].y);
         const diff = Math.abs(dj - di);
         if (diff < bestDiff) {
@@ -1108,10 +1617,10 @@ function computeVoronoiCells(pts) {
         }
       }
       if (bestJ > i) {
-        // Verify at least one point along the edge is inside land polygon (prevents across-gulf neighbor leaks)
+        // Verify at least one point along the edge is inside valid land (prevents across-sea leaks)
         const s1 = [p1[0] + (p2[0] - p1[0]) * 0.25, p1[1] + (p2[1] - p1[1]) * 0.25];
         const s2 = [p1[0] + (p2[0] - p1[0]) * 0.75, p1[1] + (p2[1] - p1[1]) * 0.75];
-        if (pointInPoly([mx, my], landPoly) || pointInPoly(s1, landPoly) || pointInPoly(s2, landPoly)) {
+        if (isOnLand([mx, my], si.landId) || isOnLand(s1, si.landId) || isOnLand(s2, si.landId)) {
           adjSet[i].add(bestJ);
           adjSet[bestJ].add(i);
           sharedEdges.push([i, bestJ, Number(p1[0].toFixed(1)), Number(p1[1].toFixed(1)), Number(p2[0].toFixed(1)), Number(p2[1].toFixed(1))]);
@@ -1123,12 +1632,11 @@ function computeVoronoiCells(pts) {
   return { cells, adjSet, sharedEdges };
 }
 
-// Run 3 Lloyd relaxation iterations (anchoring capital/historical anchors softly so cities stay near true spot!)
+// Run Lloyd relaxation iterations (anchoring capital/historical anchors softly so cities stay near true spot!)
 for (let pass = 0; pass < 4; pass++) {
   const { cells } = computeVoronoiCells(seeds);
   for (let i = 0; i < seeds.length; i++) {
     const s = seeds[i];
-    const poly = s.isLanka ? LANKA_POLY : MAINLAND_POLY;
     // Clamp vertices roughly toward land when computing centroid (sample clipped grid inside cell bbox)
     const cell = cells[i];
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -1140,7 +1648,7 @@ for (let pass = 0; pass < 4; pass++) {
     const step = 6;
     for (let x = minX; x <= maxX; x += step) {
       for (let y = minY; y <= maxY; y += step) {
-        if (pointInPoly([x, y], cell) && pointInPoly([x, y], poly)) {
+        if (pointInPoly([x, y], cell) && isOnLand([x, y], s.landId)) {
           sx += x; sy += y; cnt++;
         }
       }
@@ -1151,7 +1659,7 @@ for (let pass = 0; pass < 4; pass++) {
       const weight = s.isCapital ? 0.12 : (s.isAnchor ? 0.25 : 0.72);
       const nx = s.x + (cx - s.x) * weight;
       const ny = s.y + (cy - s.y) * weight;
-      if (pointInPoly([nx, ny], poly)) {
+      if (isOnLand([nx, ny], s.landId)) {
         s.x = nx; s.y = ny;
       }
     }
@@ -1169,7 +1677,7 @@ for (let i = 0; i < seeds.length; i++) {
   let bestD = Infinity;
   for (let j = 0; j < seeds.length; j++) {
     const o = seeds[j];
-    if (!o.fixedOwner || o.isLanka !== s.isLanka) continue;
+    if (!o.fixedOwner || o.landId !== s.landId) continue;
     // Strong preference for same-region anchors so kingdoms stay historically coherent
     const regionBias = (o.regionId === s.regionId) ? 0.52 : 1.15;
     const d = Math.hypot(s.x - o.x, s.y - o.y) * regionBias;
@@ -1202,8 +1710,7 @@ for (let pass = 0; pass < 3; pass++) {
   }
 }
 
-// Add Adam's Bridge (Rama Setu) strait crossing between Rameswaram & Mannar/Jaffna,
-// plus Gulf of Kutch / Khambhat sea-ferry crossing if needed.
+// Explicit Strait Crossings & Sea Lanes
 const byName = (n) => seeds.findIndex(s => s.name === n);
 function linkPair(a, b) {
   if (a >= 0 && b >= 0 && a !== b) {
@@ -1222,6 +1729,18 @@ const hormuz = byName('Hormuz');
 const gwadar = byName('Gwadar');
 const debal = byName('Debal');
 const somnath = byName('Somnath');
+// v1.6 Mediterranean & Red Sea straits
+const constantinople = byName('Constantinople');
+const nicomedia = byName('Nicomedia');
+const gallipoli = byName('Gallipoli');
+const smyrna = byName('Smyrna');
+const alexandria = byName('Alexandria');
+const limassol = byName('Limassol');
+const famagusta = byName('Famagusta');
+const acre = byName('Acre');
+const antioch = byName('Antioch');
+const quseir = byName('Quseir');
+const jeddah = byName('Jeddah');
 
 const SEA_LANE_DEFS = [
   [rameswaram, mannar, 'strait'],
@@ -1234,6 +1753,40 @@ const SEA_LANE_DEFS = [
   [hormuz, gwadar, 'sea'],
   [hormuz, debal, 'sea'],
   [hormuz, somnath, 'sea'],
+  // Bosphorus & Aegean straits (v1.6)
+  [constantinople, nicomedia, 'strait'],
+  [gallipoli, smyrna, 'strait'],
+  // Mediterranean & Cyprus sea lanes (v1.6)
+  [alexandria, limassol, 'sea'],
+  [limassol, acre, 'sea'],
+  [famagusta, antioch, 'sea'],
+  // Red Sea crossing (v1.6)
+  [quseir, jeddah, 'strait'],
+  // v1.7 Europe, Mediterranean & Baltic straits / sea lanes
+  [byName('Algeciras'), byName('Tangier'), 'strait'],
+  [byName('Algeciras'), byName('Ceuta'), 'strait'],
+  [byName('Dover'), byName('Calais'), 'strait'],
+  [byName('Messina'), byName('Reggio Calabria'), 'strait'],
+  [byName('Otranto'), byName('Valona'), 'strait'],
+  [byName('Brindisi'), byName('Durazzo'), 'strait'],
+  [byName('Trapani'), byName('Tunis'), 'sea'],
+  [byName('Mazara'), byName('Mahdia'), 'sea'],
+  [byName('Syracuse'), byName('Alexandria'), 'sea'],
+  [byName('Candia'), byName('Alexandria'), 'sea'],
+  [byName('Palermo'), byName('Cagliari'), 'sea'],
+  [byName('Olbia'), byName('Bonifacio'), 'strait'],
+  [byName('Bastia'), byName('Pisa'), 'sea'],
+  [byName('Palma'), byName('Valencia'), 'sea'],
+  [byName('Alcudia'), byName('Barcelona'), 'sea'],
+  [byName('Kissamos'), byName('Monemvasia'), 'sea'],
+  [byName('Rhodes'), byName('Ephesus'), 'strait'],
+  [byName('Lindos'), byName('Attaleia'), 'sea'],
+  [byName('Dublin'), byName('Bangor Wales'), 'strait'],
+  [byName('Belfast'), byName('Ayr'), 'strait'],
+  [byName('Wexford'), byName('Pembroke'), 'strait'],
+  [byName('Roskilde'), byName('Aarhus'), 'strait'],
+  [byName('Ringsted'), byName('Ribe'), 'strait'],
+  [byName('Copenhagen'), byName('Malmo'), 'strait'],
 ];
 const seaLanes = [];
 for (const [a, b, kind] of SEA_LANE_DEFS) {
@@ -1301,13 +1854,116 @@ function minDistToRivers(pt) {
 }
 
 function unproject(x, y) {
-  const lon = x / (COS_MID * SCALE) + LON_MIN;
-  const lat = LAT_MAX - y / SCALE;
-  return [lon, lat];
+  const xr = x / WORLD_SCALE + NE_X_MIN;
+  const yr = NE_Y_MAX - y / WORLD_SCALE;
+  return neInverse(xr, yr);
 }
 
 function classifyTerrain(s, nearRiver, nearCoast) {
   const [lon, lat] = unproject(s.x, s.y);
+  const eurT = classifyEurTerrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (eurT) return eurT;
+  // v1.6 Middle East, Anatolia, Levant, Mesopotamia, Arabia, Egypt & Caucasus terrain
+  if (s.regionId === 'anatolia_rum') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Farmland';
+    if (lon > 36.8 || lat > 40.6 || (lat < 37.3 && lon > 29.0 && lon < 35.8)) return 'Mountains';
+    return (lon < 30.8) ? 'Hills' : 'Plains';
+  }
+  if (s.regionId === 'levant_syria') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Farmland';
+    if (lon > 37.2 && lat < 35.5) return 'Desert';
+    return (lat > 33.4 && lon < 36.4) ? 'Hills' : (lat < 32.6 ? 'Hills' : 'Plains');
+  }
+  if (s.regionId === 'mesopotamia_iraq') {
+    if (nearCoast) return 'Marsh';
+    if (nearRiver) return 'Farmland';
+    if (lat > 36.2 || lon > 45.2) return 'Hills';
+    return 'Desert';
+  }
+  if (s.regionId === 'arabia_hejaz') {
+    if (nearCoast && (lat < 26.8 && lon > 49.0 || lat < 17.5)) return 'Coast';
+    if (lat < 16.5 && lon < 45.5) return 'Mountains';
+    if (lon < 41.5 && lat > 19.0 && lat < 26.5) return 'Hills';
+    return 'Desert';
+  }
+  if (s.regionId === 'egypt_nile') {
+    if (nearRiver) return 'Farmland';
+    if (nearCoast) return 'Coast';
+    return (lon > 33.0 && lat < 29.2) ? 'Hills' : 'Desert';
+  }
+  if (s.regionId === 'caucasus_armenia') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Hills';
+    return 'Mountains';
+  }
+  // v1.5 Kievan Rus', Volga Bulgaria, Desht-i Kipchak Steppe, Mongol Steppe & Urals/Siberia terrain
+  if (s.regionId === 'kievan_rus') {
+    if (nearRiver) return 'Farmland';
+    if (lat > 54.0 || lon < 30.0) return 'Forest';
+    return (lat < 50.6 && lon > 31.5) ? 'Plains' : (rand() < 0.55 ? 'Forest' : 'Plains');
+  }
+  if (s.regionId === 'volga_bulgaria') {
+    if (nearRiver) return 'Farmland';
+    return (lat > 55.2 || lon > 53.5) ? 'Forest' : (rand() < 0.4 ? 'Forest' : 'Plains');
+  }
+  if (s.regionId === 'cuman_kipchak_steppe') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Plains';
+    if (lon > 48.0 && lon < 62.0 && lat < 46.5) return 'Desert';
+    if (lon > 58.0 && lon < 74.0 && lat < 48.5) return 'Desert';
+    return (lon > 40.0 && lat < 44.5) ? 'Mountains' : 'Plains';
+  }
+  if (s.regionId === 'mongol_northern_steppe') {
+    if (nearRiver) return 'Plains';
+    if (lon < 92.0 && lat < 50.0) return 'Mountains';
+    if (lat > 52.0) return 'Forest';
+    return (lon > 94.0 && lat < 48.5) ? 'Hills' : 'Plains';
+  }
+  if (s.regionId === 'ural_siberia_edge') {
+    if (nearRiver) return 'Forest';
+    if (lon > 57.5 && lon < 61.5) return 'Mountains';
+    return (lat > 54.5 || lon > 64.0) ? 'Forest' : 'Plains';
+  }
+  // v1.4 China, Manchuria & Inner Mongolia Steppe terrain
+  if (s.regionId === 'north_china_yellow') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Farmland';
+    return (lon < 113.5 && lat > 35.0) ? 'Hills' : 'Plains';
+  }
+  if (s.regionId === 'yangtze_jiangnan') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Farmland';
+    return (lat < 29.8 && lon > 113.8) ? 'Hills' : (rand() < 0.35 ? 'Forest' : 'Plains');
+  }
+  if (s.regionId === 'sichuan_basin') {
+    if (nearRiver) return 'Farmland';
+    return (lon < 103.5 || lat > 32.0 || lat < 28.8) ? 'Mountains' : 'Hills';
+  }
+  if (s.regionId === 'south_china_lingnan') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Farmland';
+    return (lon < 112.0 && lat < 23.6) ? 'Jungle' : (rand() < 0.5 ? 'Hills' : 'Forest');
+  }
+  if (s.regionId === 'yunnan_dali') {
+    if (lat > 26.2 || lon < 99.6) return 'Mountains';
+    return rand() < 0.5 ? 'Hills' : 'Jungle';
+  }
+  if (s.regionId === 'western_xia_gansu') {
+    if (nearRiver) return 'Farmland';
+    if (lat < 37.8 && lon < 103.0) return 'Mountains';
+    return (lat > 38.6 || lon < 101.0) ? 'Desert' : 'Plains';
+  }
+  if (s.regionId === 'liao_manchuria') {
+    if (nearCoast) return 'Coast';
+    if (nearRiver) return 'Plains';
+    return (lon > 121.0 && lat > 41.0) ? 'Forest' : (lat > 43.2 ? 'Plains' : 'Hills');
+  }
+  if (s.regionId === 'inner_mongolia_steppe') {
+    if (nearRiver) return 'Plains';
+    return (lat < 43.2 && lon < 108.0) ? 'Desert' : 'Plains';
+  }
   // v1.3 Persia, Khorasan, Transoxiana & Azerbaijan terrain
   if (s.regionId === 'khorasan_nishapur') {
     if (nearRiver) return 'Farmland';
@@ -1449,6 +2105,8 @@ const LANDLOCKED_REGIONS = new Set([
   'ghor_herat', 'balkh_badakhshan',
   'tibet_central', 'tibet_west', 'shan_kachin', 'lanna_siam', 'irrawaddy_pagan',
   'transoxiana_sogdiana', 'khwarazm_oxus',
+  'sichuan_basin', 'yunnan_dali', 'western_xia_gansu', 'inner_mongolia_steppe',
+  'volga_bulgaria', 'kievan_rus', 'mongol_northern_steppe', 'ural_siberia_edge',
 ]);
 
 const MAJOR_FORTS = new Set([
@@ -1456,11 +2114,15 @@ const MAJOR_FORTS = new Set([
   'Ghazni', 'Kabul', 'Herat', 'Balkh', 'Kandahar', 'Bust', 'Firozkoh', 'Kalat', 'Quetta', 'Bamiyan', 'Zaranj', 'Khyber', 'Multan',
   'Pagan', 'Lhasa', 'Tsaparang', 'Pegu', 'Thaton', 'Lamphun', 'Vesali', 'Hsenwi', 'Shigatse', 'Sakya', 'Prome',
   'Isfahan', 'Shiraz', 'Rayy', 'Nishapur', 'Merv', 'Samarkand', 'Bukhara', 'Gurganj', 'Tabriz', 'Alamut', 'Kerman', 'Hormuz', 'Bam', 'Qazvin', 'Tabas',
+  'Kaifeng', 'Luoyang', 'Changan', 'Taiyuan', 'Daming', 'Jiankang', 'Hangzhou', 'Xiangyang', 'Chengdu', 'Chongqing', 'Quanzhou', 'Guangzhou', 'Dali', 'Xingqing', 'Dunhuang', 'Shangjing', 'Youzhou', 'Datong', 'Liaoyang',
+  'Kiev', 'Novgorod', 'Vladimir', 'Suzdal', 'Smolensk', 'Polotsk', 'Halych', 'Chernigov', 'Ryazan', 'Bolgar', 'Bilyar', 'Sarkel', 'Cherson', 'Sharukan', 'Saqsin', 'Otrar', 'Deluun Boldog', 'Baliklig', 'Chingi-Tura',
+  'Constantinople', 'Nicaea', 'Iconium', 'Sebasteia', 'Antioch', 'Edessa', 'Jerusalem', 'Acre', 'Damascus', 'Aleppo', 'Baghdad', 'Mosul', 'Cairo', 'Alexandria', 'Mecca', 'Medina', 'Aden', 'Kutaisi', 'Tbilisi', 'Ani', 'Sis', 'Derbent', 'Krak',
+  ...EUR_MAJOR_FORTS,
 ]);
 
 const provinces = seeds.map((s, i) => {
   const r = regionMap[s.regionId];
-  const poly = s.isLanka ? LANKA_POLY : MAINLAND_POLY;
+  const poly = LAND_POLYS[s.landId] || MAINLAND_POLY;
   const coastDist = distToPolyBoundary([s.x, s.y], poly);
   const nearCoast = s.isPort || (coastDist < 17 && !LANDLOCKED_REGIONS.has(s.regionId));
   const riverDist = minDistToRivers([s.x, s.y]);
@@ -1486,12 +2148,34 @@ const provinces = seeds.map((s, i) => {
   const good = r.goods[i % r.goods.length];
   const fort = s.isCapital ? 2 : (s.devBoost >= 4 || MAJOR_FORTS.has(s.name) ? 1 : 0);
 
-  // Authentic religion override
+  // Authentic religion & culture overrides
   let rel = r.rel;
-  if (s.owner === 'badakhshan' || s.owner === 'alamut') rel = 'Ismaili';
+  let cul = r.cul;
+  if (s.owner === 'badakhshan' || s.owner === 'alamut' || s.owner === 'fatimid') rel = 'Ismaili';
   else if (s.owner === 'guge' || s.owner === 'utsang') rel = 'Vajrayana';
-  else if (['chitral', 'pagan', 'arakan', 'mon', 'haripunjaya', 'shan'].includes(s.owner)) rel = 'Buddhist';
-  else if (['ghaznavid', 'ghurid', 'seljuk', 'saffarid', 'bamiyan', 'makran', 'kalat', 'sumra', 'khwarazm', 'karakhanid', 'kerman', 'fars', 'azerbaijan', 'hormuz'].includes(s.owner)) rel = 'Sunni';
+  else if (s.owner === 'song') rel = 'Confucian';
+  else if (['rus', 'byzantium', 'georgia', 'armenia'].includes(s.owner)) rel = 'Orthodox';
+  else if (['jerusalem', 'edessa', 'hre', 'france', 'england', 'scotland', 'castile', 'papacy', 'venice', 'sicily', 'hungary', 'poland', 'denmark', 'norway', 'sweden'].includes(s.owner)) rel = 'Catholic';
+  else if (['kerait', 'tatar', 'ongud', 'cuman', 'khamag', 'naiman'].includes(s.owner)) rel = 'Tengrist';
+  else if (['chitral', 'pagan', 'arakan', 'mon', 'haripunjaya', 'shan', 'liao', 'xia', 'dali'].includes(s.owner)) rel = 'Buddhist';
+  else if (['ghaznavid', 'ghurid', 'seljuk', 'saffarid', 'bamiyan', 'makran', 'kalat', 'sumra', 'khwarazm', 'karakhanid', 'kerman', 'fars', 'azerbaijan', 'hormuz', 'volga_bulgar', 'rum', 'danishmend', 'abbasid', 'almoravid'].includes(s.owner)) rel = 'Sunni';
+  if (s.owner === 'byzantium') cul = 'Greek';
+  else if (s.owner === 'georgia') cul = 'Georgian';
+  else if (s.owner === 'armenia') cul = 'Armenian';
+  else if (['jerusalem', 'edessa'].includes(s.owner)) cul = 'Frankish';
+  else if (['abbasid', 'fatimid'].includes(s.owner)) cul = 'Arab';
+  else if (['rum', 'danishmend'].includes(s.owner)) cul = 'Turkic';
+  else if (s.owner === 'hre') cul = 'German';
+  else if (s.owner === 'france') cul = 'French';
+  else if (s.owner === 'england') cul = 'English';
+  else if (s.owner === 'scotland') cul = 'Scottish';
+  else if (s.owner === 'castile') cul = 'Castilian';
+  else if (s.owner === 'almoravid') cul = 'Berber';
+  else if (s.owner === 'papacy' || s.owner === 'venice') cul = 'Italian';
+  else if (s.owner === 'sicily') cul = 'Norman';
+  else if (s.owner === 'hungary') cul = 'Hungarian';
+  else if (s.owner === 'poland') cul = 'Polish';
+  else if (['denmark', 'norway', 'sweden'].includes(s.owner)) cul = 'Norse';
 
   // Compact Voronoi cell polygon
   const cellPoly = cells[i].map(([vx, vy]) => [Number(vx.toFixed(1)), Number(vy.toFixed(1))]);
@@ -1508,9 +2192,10 @@ const provinces = seeds.map((s, i) => {
     coast: nearCoast ? 1 : 0,
     sacred: s.isSacred ? 1 : 0,
     isCapital: s.isCapital ? 1 : 0,
-    isLanka: s.isLanka ? 1 : 0,
+    isLanka: s.landId === 1 ? 1 : 0,
+    landId: s.landId,
     rel,
-    cul: r.cul,
+    cul,
     trade: r.trade,
     good,
     tax: baseTax,
@@ -1561,8 +2246,14 @@ console.log('Map Stats:', stats);
 const compactData = {
   w: MAP_W,
   h: MAP_H,
+  proj: GLOBAL_PROJ,
   mainland: MAINLAND_POLY.map(([x, y]) => [Math.round(x * 2) / 2, Math.round(y * 2) / 2]),
   lanka: LANKA_POLY.map(([x, y]) => [Math.round(x * 2) / 2, Math.round(y * 2) / 2]),
+  cyprus: CYPRUS_POLY.map(([x, y]) => [Math.round(x * 2) / 2, Math.round(y * 2) / 2]),
+  landmasses: LANDMASS_META.map(lm => ({ id: lm.id, key: lm.key, pts: lm.poly.map(([x, y]) => [Math.round(x * 2) / 2, Math.round(y * 2) / 2]) })),
+  lakes: Object.fromEntries(
+    Object.entries(INLAND_SEAS_XY).map(([k, arr]) => [k, arr.map(([x, y]) => [Math.round(x * 2) / 2, Math.round(y * 2) / 2])])
+  ),
   rivers: Object.fromEntries(
     Object.entries(RIVERS_XY).map(([k, arr]) => [k, arr.map(([x, y]) => [Math.round(x), Math.round(y)])])
   ),
@@ -1572,7 +2263,7 @@ const compactData = {
   provinces: provinces.map(p => ({
     i: p.id, n: p.name, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
     r: p.region, o: p.owner, t: p.terrain, rv: p.river, c: p.coast, sc: p.sacred,
-    lk: p.isLanka, rl: p.rel, cu: p.cul, tr: p.trade, g: p.good,
+    lk: p.landId, rl: p.rel, cu: p.cul, tr: p.trade, g: p.good,
     tx: p.tax, pr: p.prod, mn: p.man, f: p.fort, a: p.adj,
     p: p.poly.map(([vx, vy]) => [Math.round(vx), Math.round(vy)]),
   })),
@@ -1593,30 +2284,29 @@ console.log(`Wrote ${outPath} (${(jsonStr.length / 1024).toFixed(1)} KB)`);
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const kColor = Object.fromEntries(activeKingdoms.map(k => [k.id, k.color]));
-const svgMainPolys = provinces.filter(p => !p.isLanka).map(p => {
-  const pts = p.poly.map(v => v.join(',')).join(' ');
-  return `<polygon points="${pts}" fill="${kColor[p.owner]}" stroke="#241a11" stroke-width="0.6" stroke-opacity="0.45"/>`;
-}).join('\n');
-const svgLankaPolys = provinces.filter(p => p.isLanka).map(p => {
-  const pts = p.poly.map(v => v.join(',')).join(' ');
-  return `<polygon points="${pts}" fill="${kColor[p.owner]}" stroke="#241a11" stroke-width="0.6" stroke-opacity="0.45"/>`;
-}).join('\n');
-const svgMainBorders = sharedEdges.filter(([a, b]) => !provinces[a].isLanka && provinces[a].owner !== provinces[b].owner)
-  .map(([, , x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#140c06" stroke-width="2" stroke-linecap="round"/>`).join('\n');
-const svgLankaBorders = sharedEdges.filter(([a, b]) => provinces[a].isLanka && provinces[a].owner !== provinces[b].owner)
-  .map(([, , x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#140c06" stroke-width="2" stroke-linecap="round"/>`).join('\n');
-const svgRivers = Object.values(RIVERS_XY).map(arr => `<polyline points="${arr.map(v => v.join(',')).join(' ')}" fill="none" stroke="#4d8eb8" stroke-width="1.6" stroke-opacity="0.72"/>`).join('\n');
+const makeSvgGroup = (landId, clipId, withLakes = false) => {
+  const polys = provinces.filter(p => p.landId === landId).map(p => {
+    const pts = p.poly.map(v => v.join(',')).join(' ');
+    return `<polygon points="${pts}" fill="${kColor[p.owner]}" stroke="#241a11" stroke-width="0.6" stroke-opacity="0.45"/>`;
+  }).join('\n');
+  const borders = sharedEdges.filter(([a, b]) => provinces[a].landId === landId && provinces[a].owner !== provinces[b].owner)
+    .map(([, , x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#140c06" stroke-width="2" stroke-linecap="round"/>`).join('\n');
+  const lakesSvg = withLakes ? INLAND_SEAS_LIST.map(arr => `<polygon points="${arr.map(v => v.join(',')).join(' ')}" fill="#234257" stroke="#140c06" stroke-width="1.8"/>`).join('\n') : '';
+  const riversSvg = withLakes ? Object.values(RIVERS_XY).map(arr => `<polyline points="${arr.map(v => v.join(',')).join(' ')}" fill="none" stroke="#4d8eb8" stroke-width="1.6" stroke-opacity="0.72"/>`).join('\n') : '';
+  return `<g clip-path="url(#${clipId})">${polys}${riversSvg}${borders}${lakesSvg}</g>`;
+};
 const svgSeaLanes = seaLanes.map(([a, b, kind]) => {
   const pa = provinces[a], pb = provinces[b];
   if (kind === 'strait') {
     return `<line x1="${pa.x}" y1="${pa.y}" x2="${pb.x}" y2="${pb.y}" stroke="#f2dfb3" stroke-width="1.4" stroke-dasharray="3,2"/>`;
   }
   const mx = (pa.x + pb.x) * 0.5;
-  const my = (pa.y + pb.y) * 0.5 + 55;
+  const my = (pa.y + pb.y) * 0.5 + 45;
   return `<path d="M ${pa.x} ${pa.y} Q ${mx} ${my} ${pb.x} ${pb.y}" fill="none" stroke="#f2dfb3" stroke-width="1.4" stroke-opacity="0.75" stroke-dasharray="6,4"/>`;
 }).join('\n');
-const svgMain = MAINLAND_POLY.map(v => v.join(',')).join(' ');
-const svgLanka = LANKA_POLY.map(v => v.join(',')).join(' ');
+const svgDefs = LANDMASS_META.map(lm => `<clipPath id="${lm.key}"><polygon points="${lm.poly.map(v => v.join(',')).join(' ')}"/></clipPath>`).join('\n    ');
+const svgGroups = LANDMASS_META.map(lm => makeSvgGroup(lm.id, lm.key, lm.id === 0)).join('\n  ');
+const svgOutlines = LANDMASS_META.map(lm => `<polygon points="${lm.poly.map(v => v.join(',')).join(' ')}" fill="none" stroke="#140c06" stroke-width="${lm.id === 0 ? 2.2 : 1.8}"/>`).join('\n  ');
 const svgCaps = activeKingdoms.map(k => {
   const plist = provinces.filter(p => p.owner === k.id);
   const cx = plist.reduce((s, p) => s + p.x, 0) / plist.length;
@@ -1627,21 +2317,11 @@ const svgCaps = activeKingdoms.map(k => {
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${MAP_W} ${MAP_H}" width="${MAP_W}" height="${MAP_H}">
   <defs>
-    <clipPath id="mainland"><polygon points="${svgMain}"/></clipPath>
-    <clipPath id="lanka"><polygon points="${svgLanka}"/></clipPath>
+    ${svgDefs}
   </defs>
   <rect width="${MAP_W}" height="${MAP_H}" fill="#234257"/>
-  <g clip-path="url(#mainland)">
-    ${svgMainPolys}
-    ${svgRivers}
-    ${svgMainBorders}
-  </g>
-  <g clip-path="url(#lanka)">
-    ${svgLankaPolys}
-    ${svgLankaBorders}
-  </g>
-  <polygon points="${svgMain}" fill="none" stroke="#140c06" stroke-width="2.2"/>
-  <polygon points="${svgLanka}" fill="none" stroke="#140c06" stroke-width="2.2"/>
+  ${svgGroups}
+  ${svgOutlines}
   ${svgSeaLanes}
   ${svgCaps}
 </svg>`;

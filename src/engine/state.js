@@ -77,7 +77,8 @@ export function createBaseCampaign(mapData, opts = {}) {
     coast: !!p.c,
     sacred: !!p.sc,
     isCapital: false,
-    isLanka: !!p.lk,
+    isLanka: p.lk === 1,
+    landId: p.lk || 0,
     rel: p.rl,
     cul: p.cu,
     trade: p.tr,
@@ -143,7 +144,7 @@ export function createBaseCampaign(mapData, opts = {}) {
 
   let activePlayerId = playerKingdomId;
 
-  // Apply Custom Kingdom carve-out! (Supports ANY count from 1 to 1419!)
+  // Apply Custom Kingdom carve-out! (Supports ANY count from 1 to 2419!)
   if (customKingdom && customKingdom.provIds && customKingdom.provIds.length > 0) {
     const cid = 'custom_player';
     activePlayerId = cid;
@@ -274,6 +275,41 @@ export function createBaseCampaign(mapData, opts = {}) {
       if ((a === 'karakhanid' && b === 'khwarazm') || (a === 'khwarazm' && b === 'karakhanid')) op -= 30;
       if ((a === 'hormuz' && b === 'kerman') || (a === 'kerman' && b === 'hormuz')) op -= 25;
       if ((a === 'azerbaijan' && b === 'alamut') || (a === 'alamut' && b === 'azerbaijan')) op -= 35;
+      if ((a === 'song' && b === 'liao') || (a === 'liao' && b === 'song')) op -= 55;
+      if ((a === 'song' && b === 'xia') || (a === 'xia' && b === 'song')) op -= 45;
+      if ((a === 'liao' && b === 'tatar') || (a === 'tatar' && b === 'liao')) op -= 35;
+      if ((a === 'liao' && b === 'kerait') || (a === 'kerait' && b === 'liao')) op -= 30;
+      if ((a === 'kerait' && b === 'tatar') || (a === 'tatar' && b === 'kerait')) op -= 40;
+      if ((a === 'dali' && b === 'pagan') || (a === 'pagan' && b === 'dali')) op -= 25;
+      if ((a === 'xia' && b === 'utsang') || (a === 'utsang' && b === 'xia')) op -= 25;
+      if ((a === 'rus' && b === 'cuman') || (a === 'cuman' && b === 'rus')) op -= 55;
+      if ((a === 'rus' && b === 'volga_bulgar') || (a === 'volga_bulgar' && b === 'rus')) op -= 30;
+      if ((a === 'cuman' && b === 'volga_bulgar') || (a === 'volga_bulgar' && b === 'cuman')) op -= 35;
+      if ((a === 'cuman' && b === 'khwarazm') || (a === 'khwarazm' && b === 'cuman')) op -= 40;
+      if ((a === 'cuman' && b === 'karakhanid') || (a === 'karakhanid' && b === 'cuman')) op -= 35;
+      if ((a === 'khamag' && b === 'tatar') || (a === 'tatar' && b === 'khamag')) op -= 55;
+      if ((a === 'khamag' && b === 'naiman') || (a === 'naiman' && b === 'khamag')) op -= 40;
+      if ((a === 'naiman' && b === 'kerait') || (a === 'kerait' && b === 'naiman')) op -= 35;
+      if ((a === 'khamag' && b === 'liao') || (a === 'liao' && b === 'khamag')) op -= 35;
+      if ((a === 'byzantium' && b === 'rum') || (a === 'rum' && b === 'byzantium')) op -= 60;
+      if ((a === 'byzantium' && b === 'danishmend') || (a === 'danishmend' && b === 'byzantium')) op -= 50;
+      if ((a === 'jerusalem' && b === 'fatimid') || (a === 'fatimid' && b === 'jerusalem')) op -= 65;
+      if ((a === 'jerusalem' && b === 'seljuk') || (a === 'seljuk' && b === 'jerusalem')) op -= 55;
+      if ((a === 'edessa' && b === 'seljuk') || (a === 'seljuk' && b === 'edessa')) op -= 55;
+      if ((a === 'edessa' && b === 'danishmend') || (a === 'danishmend' && b === 'edessa')) op -= 45;
+      if ((a === 'abbasid' && b === 'fatimid') || (a === 'fatimid' && b === 'abbasid')) op -= 60;
+      if ((a === 'georgia' && b === 'seljuk') || (a === 'seljuk' && b === 'georgia')) op -= 45;
+      if ((a === 'armenia' && b === 'rum') || (a === 'rum' && b === 'armenia')) op -= 35;
+      if ((a === 'hre' && b === 'papacy') || (a === 'papacy' && b === 'hre')) op -= 65;
+      if ((a === 'france' && b === 'england') || (a === 'england' && b === 'france')) op -= 50;
+      if ((a === 'england' && b === 'scotland') || (a === 'scotland' && b === 'england')) op -= 45;
+      if ((a === 'castile' && b === 'almoravid') || (a === 'almoravid' && b === 'castile')) op -= 70;
+      if ((a === 'sicily' && b === 'byzantium') || (a === 'byzantium' && b === 'sicily')) op -= 50;
+      if ((a === 'sicily' && b === 'almoravid') || (a === 'almoravid' && b === 'sicily')) op -= 45;
+      if ((a === 'venice' && b === 'hungary') || (a === 'hungary' && b === 'venice')) op -= 35;
+      if ((a === 'hre' && b === 'poland') || (a === 'poland' && b === 'hre')) op -= 35;
+      if ((a === 'denmark' && b === 'norway') || (a === 'norway' && b === 'denmark')) op -= 30;
+      if ((a === 'denmark' && b === 'sweden') || (a === 'sweden' && b === 'denmark')) op -= 30;
       kingdoms[a].relations[b] = clamp(Math.round(op + (Math.random() * 20 - 10)), -120, 120);
     }
   }
@@ -343,7 +379,7 @@ export function createBaseCampaign(mapData, opts = {}) {
 
   // Seed one historical rivalry war? Keep turn 1 peaceful so player has agency (with instant War option!)
   const state = {
-    version: '1.3',
+    version: '1.7',
     turn: 1,
     year: 1100,
     seasonIdx: 0,
@@ -360,7 +396,7 @@ export function createBaseCampaign(mapData, opts = {}) {
     pendingEvent: null,
     pendingBattle: null,
     chronicle: [
-      { turn: 1, date: 'Spring 1100', text: `${pK.ruler} raises the banner of ${pK.name} over ${provinces[pK.capital].name}. The 1,420-province Mandala awaits its Chakravartin.`, type: 'royal' },
+      { turn: 1, date: 'Spring 1100', text: `${pK.ruler} raises the banner of ${pK.name} over ${provinces[pK.capital].name}. The 3,090-province Mandala awaits its Chakravartin.`, type: 'royal' },
     ],
     victory: null,
     endless: false,
@@ -386,6 +422,17 @@ function defaultEmblem(id) {
     mon: 'lotus', haripunjaya: 'elephant', shan: 'tiger',
     khwarazm: 'crescent', karakhanid: 'sword', kerman: 'lion', fars: 'sun',
     azerbaijan: 'crown', alamut: 'trident', hormuz: 'conch',
+    song: 'crown', liao: 'tiger', xia: 'crescent', dali: 'lotus',
+    kerait: 'trident', tatar: 'sword', ongud: 'chakra',
+    rus: 'trident', cuman: 'sun', volga_bulgar: 'crescent',
+    khamag: 'lion', naiman: 'chakra',
+    byzantium: 'crown', rum: 'crescent', danishmend: 'sword',
+    jerusalem: 'sun', edessa: 'lion', abbasid: 'crescent',
+    fatimid: 'crescent', georgia: 'sword', armenia: 'lion',
+    hre: 'crown', france: 'lotus', england: 'lion', scotland: 'lion',
+    castile: 'crown', almoravid: 'crescent', papacy: 'sun', venice: 'lion',
+    sicily: 'sword', hungary: 'crown', poland: 'sword',
+    denmark: 'crown', norway: 'lion', sweden: 'sun',
   };
   return map[id] || 'chakra';
 }
@@ -589,9 +636,9 @@ export function checkVictory(state) {
   if (!pK || !pK.alive || pProvs.length === 0) {
     return { type: 'defeat', title: 'Fall of the Dynasty', reason: `Your realm ${pK?.name || ''} has lost all its lands and passed into chronicle.` };
   }
-  // Chakravartin Hegemony: 426+ provinces (30% of 1,420-province realm!)
-  if (pProvs.length >= 426) {
-    return { type: 'victory', title: 'Chakravartin of the Mandala', reason: `You hold ${pProvs.length} provinces across Persia, Transoxiana, India, Tibet, Burma, and Lanna — unrivaled sovereign of the medieval world!` };
+  // Chakravartin Hegemony: 927+ provinces (30% of 3,090-province realm!)
+  if (pProvs.length >= 927) {
+    return { type: 'victory', title: 'Chakravartin of the Mandala', reason: `You hold ${pProvs.length} provinces spanning Europe, the Maghreb, Anatolia, the Levant, Arabia, Egypt, Rus', Persia, India, Tibet, Burma, and China — unrivaled sovereign of the medieval world!` };
   }
   // 7 Sacred Imperial Seats
   const heldSeats = SACRED_SEATS.filter(name => pProvs.some(p => p.name === name));

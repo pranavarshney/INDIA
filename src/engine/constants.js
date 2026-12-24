@@ -46,21 +46,49 @@ export const TRADE_GOODS = {
   Tin:       { price: 3.4, bonus: '+8% Prod', icon: '⛏' },
   Turquoise: { price: 4.5, bonus: '+12% Prestige', icon: '💠' },
   Paper:     { price: 3.6, bonus: '+10% Prod', icon: '📜' },
+  Porcelain: { price: 5.0, bonus: '+15% Trade', icon: '🏺' },
+  Jade:      { price: 4.9, bonus: '+15% Prestige', icon: '🟢' },
+  Furs:      { price: 4.3, bonus: '+12% Trade', icon: '🦊' },
+  Amber:     { price: 4.4, bonus: '+12% Prestige', icon: '🟠' },
+  'Olive Oil': { price: 3.3, bonus: '+8% Supply', icon: '🫒' },
+  Glass:     { price: 4.1, bonus: '+10% Trade', icon: '🔮' },
+  Incense:   { price: 4.7, bonus: '+15% Prestige', icon: '🕯' },
 };
 
 export const EMPIRE_OVEREXT_THRESHOLD = 250;
 
 export const TRADE_NODES = {
-  samarkand:  { name: 'Transoxiana & Oxus', x: 615, y: 145, feeds: ['khorasan', 'persia'], baseValue: 26, color: '#664f94' },
-  khorasan:   { name: 'Khorasan & Kabul', x: 565, y: 290, feeds: ['indus', 'persia'], baseValue: 28, color: '#8f4c6e' },
-  persia:     { name: 'Persia & Hormuz', x: 275, y: 425, feeds: ['gujarat'], baseValue: 30, color: '#2b66a1' },
-  gujarat:    { name: 'Gujarat & Makran', x: 840, y: 680, feeds: [], baseValue: 28, color: '#d99e36' },
-  indus:      { name: 'Indus-Doab', x: 900, y: 445, feeds: ['gujarat'], baseValue: 24, color: '#3b8c6e' },
-  bengal:     { name: 'Bengal Delta', x: 1355, y: 675, feeds: ['coromandel'], baseValue: 28, color: '#2b7a9e' },
-  coromandel: { name: 'Coromandel', x: 1085, y: 1065, feeds: ['malabar'], baseValue: 26, color: '#c45b2c' },
-  malabar:    { name: 'Malabar Coast', x: 950, y: 1030, feeds: ['gujarat'], baseValue: 24, color: '#9e416e' },
-  irrawaddy:  { name: 'Irrawaddy & Pegu', x: 1575, y: 815, feeds: ['bengal'], baseValue: 25, color: '#c48321' },
-  lhasa:      { name: 'Lhasa & Tibet', x: 1355, y: 435, feeds: ['bengal', 'indus'], baseValue: 22, color: '#8f3858' },
+  channel:    { name: 'London & English Channel', x: 173, y: 252, feeds: ['paris', 'rhine'], baseValue: 28, color: '#b5342b' },
+  baltic:     { name: 'Baltic & Scandinavian Sea', x: 556, y: 111, feeds: ['rus', 'rhine'], baseValue: 27, color: '#42689e' },
+  paris:      { name: 'Paris & Aquitaine', x: 277, y: 431, feeds: ['rhine', 'iberia'], baseValue: 28, color: '#2f5e9e' },
+  rhine:      { name: 'Rhine & Holy Roman Empire', x: 442, y: 329, feeds: ['danube', 'venice'], baseValue: 30, color: '#c9a64c' },
+  danube:     { name: 'Danube, Poland & Hungary', x: 632, y: 339, feeds: ['balkans'], baseValue: 27, color: '#4d8c4a' },
+  iberia:     { name: 'Toledo, Seville & Iberia', x: 164, y: 590, feeds: ['maghreb', 'venice'], baseValue: 29, color: '#d98836' },
+  maghreb:    { name: 'Maghreb, Tunis & Marrakesh', x: 381, y: 770, feeds: ['alexandria'], baseValue: 27, color: '#6b4f35' },
+  venice:     { name: 'Venice, Genoa & Italy', x: 521, y: 550, feeds: ['balkans', 'alexandria'], baseValue: 34, color: '#3c859e' },
+  balkans:    { name: 'Balkans & Aegean', x: 711, y: 530, feeds: ['anatolia'], baseValue: 26, color: '#8f4470' },
+  rus:        { name: "Kiev & Novgorod", x: 894, y: 260, feeds: ['volga'], baseValue: 26, color: '#b53838' },
+  volga:      { name: 'Bolgar & Volga', x: 1178, y: 218, feeds: ['samarkand', 'persia'], baseValue: 28, color: '#2b855e' },
+  steppe:     { name: 'Kipchak Steppe & Ural', x: 1433, y: 319, feeds: ['volga', 'samarkand'], baseValue: 24, color: '#9e7e34' },
+  yellow:     { name: 'Yellow River & Kaifeng', x: 2650, y: 622, feeds: ['jiangnan', 'hexi'], baseValue: 32, color: '#c9a227' },
+  jiangnan:   { name: 'Yangtze & Jiangnan', x: 2642, y: 851, feeds: ['pearl'], baseValue: 34, color: '#2b7a9e' },
+  pearl:      { name: 'Pearl Delta & Quanzhou', x: 2655, y: 1002, feeds: ['irrawaddy'], baseValue: 30, color: '#b5563d' },
+  hexi:       { name: 'Hexi & Mongol Silk Road', x: 2304, y: 491, feeds: ['samarkand', 'lhasa'], baseValue: 28, color: '#387d6d' },
+  samarkand:  { name: 'Transoxiana & Oxus', x: 1566, y: 575, feeds: ['khorasan', 'persia'], baseValue: 26, color: '#664f94' },
+  khorasan:   { name: 'Khorasan & Kabul', x: 1622, y: 739, feeds: ['indus', 'persia'], baseValue: 28, color: '#8f4c6e' },
+  anatolia:   { name: 'Constantinople & Anatolia', x: 1020, y: 587, feeds: ['levant', 'persia'], baseValue: 30, color: '#78295c' },
+  levant:     { name: 'Antioch & Levant', x: 1030, y: 751, feeds: ['baghdad', 'alexandria'], baseValue: 28, color: '#c48f3b' },
+  baghdad:    { name: 'Baghdad & Tigris', x: 1170, y: 767, feeds: ['persia'], baseValue: 30, color: '#335c56' },
+  alexandria: { name: 'Alexandria & Nile', x: 901, y: 933, feeds: ['redsea'], baseValue: 31, color: '#2c8a5e' },
+  redsea:     { name: 'Red Sea & Aden', x: 1291, y: 1076, feeds: ['gujarat'], baseValue: 28, color: '#c96f32' },
+  persia:     { name: 'Persia & Hormuz', x: 1364, y: 785, feeds: ['gujarat'], baseValue: 30, color: '#2b66a1' },
+  gujarat:    { name: 'Gujarat & Makran', x: 1784, y: 981, feeds: [], baseValue: 28, color: '#d99e36' },
+  indus:      { name: 'Indus-Doab', x: 1801, y: 831, feeds: ['gujarat'], baseValue: 24, color: '#3b8c6e' },
+  bengal:     { name: 'Bengal Delta', x: 2122, y: 1008, feeds: ['coromandel'], baseValue: 28, color: '#2b7a9e' },
+  coromandel: { name: 'Coromandel', x: 2010, y: 1296, feeds: ['malabar'], baseValue: 26, color: '#c45b2c' },
+  malabar:    { name: 'Malabar Coast', x: 1925, y: 1210, feeds: ['gujarat'], baseValue: 24, color: '#9e416e' },
+  irrawaddy:  { name: 'Irrawaddy & Pegu', x: 2404, y: 1081, feeds: ['bengal'], baseValue: 25, color: '#c48321' },
+  lhasa:      { name: 'Lhasa & Tibet', x: 2139, y: 802, feeds: ['bengal', 'indus'], baseValue: 22, color: '#8f3858' },
 };
 
 export const RELIGION_COLORS = {
@@ -72,6 +100,10 @@ export const RELIGION_COLORS = {
   Sunni:     '#2f825e',
   Ismaili:   '#38a196',
   Shakta:    '#9c3865',
+  Confucian: '#d6a838',
+  Tengrist:  '#5c8aa6',
+  Orthodox:  '#8f4f9c',
+  Catholic:  '#d9c25b',
 };
 
 export const CULTURE_COLORS = {
@@ -82,6 +114,11 @@ export const CULTURE_COLORS = {
   Afghan: '#a84532', Persian: '#2b66a1', Baloch: '#807043',
   Burmese: '#c48321', Mon: '#378756', Thai: '#bd5772', Shan: '#58783e', Tibetan: '#7b68a6',
   Turkic: '#664f94', Azeri: '#487e52',
+  Han: '#c9a227', Khitan: '#7c4d8f', Tangut: '#387d6d', Bai: '#c4536f', Mongol: '#5c8aa6',
+  'East Slavic': '#b53838', Kipchak: '#9e7e34', Bulgar: '#2b855e',
+  Greek: '#78295c', Frankish: '#c4493b', Arab: '#1f854d', Georgian: '#9e3535', Armenian: '#b87638',
+  German: '#c9a64c', French: '#2f5e9e', English: '#b5342b', Scottish: '#3b759e', Castilian: '#d98836',
+  Berber: '#6b4f35', Italian: '#3c859e', Norman: '#a3486e', Hungarian: '#4d8c4a', Polish: '#a83c4c', Norse: '#42689e',
 };
 
 // 5 Medieval Buildings (EU4-inspired province slots)
@@ -350,6 +387,10 @@ export const GENERAL_NAMES = [
   'Mahendra', 'Raghunath', 'Rudradeva', 'Shankara', 'Udayaditya', 'Mahmud', 'Sabuktigin', 'Bakhtiyar',
   'Malik Kafur', 'Nasir', 'Ghiyas', 'Alap', 'Qutb', 'Veera', 'Ballala', 'Chodaganga', 'Maravarman',
   'Sanjar', 'Barkiyaruk', 'Atsiz', 'Arslan Khan', 'Chavli', 'Aq Sunqur', 'Hassan', 'Tughril',
+  'Yue Fei', 'Han Shizhong', 'Su Song', 'Yelu Dashi', 'Li Qianshun', 'Duan', 'Toghrul', 'Jamukha',
+  'Monomakh', 'Mstislav', 'Oleg', 'Dobrynya', 'Bonyak', 'Tugorkan', 'Khabul', 'Yesugei', 'Inanch', 'Almush',
+  'Alexios', 'John Komnenos', 'Kilij Arslan', 'Danishmend', 'Tancred', 'Bohemond', 'Godfrey', 'Raymond', 'Al-Afdal', 'Kerbogha', 'David IV', 'Toros',
+  'Henry IV', 'Philip Capet', 'Henry Beauclerc', 'El Cid', 'Alfonso', 'Yusuf', 'Roger Hauteville', 'Robert Guiscard', 'Coloman', 'Wladyslaw', 'Boleslaw', 'Magnus', 'Eric', 'Inge', 'Matilda', 'Paschal',
 ];
 
 export const ARMY_NAMES = [

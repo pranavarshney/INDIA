@@ -25,7 +25,7 @@ import {
 } from './battle_view.js';
 import { sfx } from './audio.js';
 
-const SAVE_KEY = 'mandala_1100_save_v1_3';
+const SAVE_KEY = 'mandala_1100_save_v1_7';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -402,12 +402,13 @@ export function bootMandalaGame(mapData) {
       <div class="title-overlay">
         <div class="title-hero">
           <h1>Mandala 1100</h1>
-          <div class="tagline">v1.3 · Persia, Transoxiana, India, Tibet, Burma &amp; Lanna · 1100 – 1200 CE</div>
+          <div class="tagline">v1.7 · Full Europe, Middle East, Rus', Persia, India &amp; China · 1100 – 1200 CE</div>
           <p>
-            Command one of <b>54 medieval polities</b>—or carve out your own custom realm of
-            <b>any number of provinces (1–1,419)</b>—across an expanded <b>1,420-province map</b> spanning
-            Persia, Khorasan, Khwarazm, Transoxiana, India, Tibet, Burma, Lanna &amp; Sri Lanka, linked by
-            maritime sea lanes and imperial succession crises.
+            Command one of <b>89 medieval polities</b>—or carve out your own custom realm of
+            <b>any number of provinces (1–3,089)</b>—across an expanded <b>3,090-province map</b> spanning
+            the Holy Roman Empire, France, England, Scotland, Castile, the Almoravids, Papal States, Venice,
+            Norman Sicily, Hungary, Poland, Scandinavia, Byzantium, the Crusades, Arabia, Egypt, Kievan Rus',
+            Persia, India, Tibet, Burma, Song China, Liao &amp; Mongolia on a global Natural Earth projection.
           </p>
           <div class="title-btns">
             <button class="btn btn-gold" id="btn-play-hist">Play Historical Realm</button>
@@ -415,7 +416,7 @@ export function bootMandalaGame(mapData) {
             ${hasSave ? `<button class="btn btn-parch" id="btn-load-title">Continue Saved Game</button>` : ''}
           </div>
           <div style="margin-top:10px;display:flex;gap:10px;font-size:11px;color:var(--cream-dim);">
-            <span>v1.3 Silk Road &amp; Sea Lanes</span>·<span>1,420 Provinces</span>·<span>Turn-Based 4X</span>
+            <span>v1.7 Full Europe</span>·<span>3,090 Provinces</span>·<span>Turn-Based 4X</span>
           </div>
         </div>
         <div style="align-self:flex-end;pointer-events:auto;background:rgba(20,14,10,0.8);border:1px solid var(--brass-dim);border-radius:5px;padding:6px 10px;font-size:11px;color:var(--cream-dim);">
@@ -560,7 +561,7 @@ export function bootMandalaGame(mapData) {
         </div>
         <div class="setup-body">
           <p style="font-size:11px;color:var(--cream-dim);line-height:1.4;">
-            Click <b>any provinces on the map</b> to claim them for your kingdom (1 to 1419!). Hold <b>Shift+Drag</b> or pick a brush to paint rapidly.
+            Click <b>any provinces on the map</b> to claim them for your kingdom (1 to 3089!). Hold <b>Shift+Drag</b> or pick a brush to paint rapidly.
           </p>
 
           <div style="display:flex;gap:4px;flex-wrap:wrap;">
@@ -581,6 +582,11 @@ export function bootMandalaGame(mapData) {
             <button class="btn btn-sm" data-preset="200">200</button>
             <button class="btn btn-sm" data-preset="300">300</button>
             <button class="btn btn-sm" data-preset="400">400</button>
+            <button class="btn btn-sm" data-preset="500">500</button>
+            <button class="btn btn-sm" data-preset="600">600</button>
+            <button class="btn btn-sm" data-preset="700">700</button>
+            <button class="btn btn-sm" data-preset="800">800</button>
+            <button class="btn btn-sm" data-preset="900">900</button>
             <button class="btn btn-sm" id="btn-rand-cluster">Random</button>
           </div>
 
@@ -589,7 +595,7 @@ export function bootMandalaGame(mapData) {
             <div class="field"><label>Ruler Name</label><input id="inp-cruler" value="${esc(ui.customRuler)}" maxlength="26"/></div>
             <div class="field"><label>Title</label>
               <select id="sel-ctitle">
-                ${['Maharaja','Raja','Chhatrapati','Sultan','Shah','Khan','Atabeg','Dai','Malik','Amir','Samanta','Rani','Chakravartin','Gyalpo','Tsenpo','Sawbwa','Phaya','Min'].map(t => `<option ${ui.customTitle===t?'selected':''}>${t}</option>`).join('')}
+                ${['Maharaja','Raja','Chhatrapati','Emperor','Pope','Doge','Duke','Basileus','Caliph','Count','Mepe','Baron','Grand Prince','Knyaz','Emir','Huangdi','King','Sultan','Shah','Khan','Atabeg','Dai','Malik','Amir','Samanta','Rani','Chakravartin','Gyalpo','Tsenpo','Sawbwa','Phaya','Min'].map(t => `<option ${ui.customTitle===t?'selected':''}>${t}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -602,7 +608,7 @@ export function bootMandalaGame(mapData) {
             </div>
             <div class="field"><label>State Faith</label>
               <select id="sel-crel">
-                ${['Shaiva','Vaishnava','Buddhist','Vajrayana','Jain','Sunni','Ismaili','Shakta'].map(r => `<option ${ui.customRel===r?'selected':''}>${r}</option>`).join('')}
+                ${['Shaiva','Vaishnava','Buddhist','Vajrayana','Confucian','Tengrist','Orthodox','Catholic','Jain','Sunni','Ismaili','Shakta'].map(r => `<option ${ui.customRel===r?'selected':''}>${r}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -1313,7 +1319,7 @@ export function bootMandalaGame(mapData) {
       <div class="modal-head"><h2>Imperial Ledger & Chronicle</h2><button class="drawer-close" id="m-close">×</button></div>
       <div class="modal-body">
         <div style="font-size:11px;padding:6px 10px;background:rgba(196,155,74,0.18);border:1px solid #9e752c;border-radius:4px;">
-          <b>Victory Paths:</b> Control <b>426 provinces</b> (${getKingdomProvinces(state, state.playerId).length}/426) ·
+          <b>Victory Paths:</b> Control <b>927 provinces</b> (${getKingdomProvinces(state, state.playerId).length}/927) ·
           Hold all <b>7 Sacred Seats</b> (${heldSeats.length}/7: ${SACRED_SEATS.map(s => heldSeats.includes(s) ? `<b>${s}✓</b>` : s).join(', ')}) ·
           Rank <b>#1 at 1200 CE</b>
         </div>
