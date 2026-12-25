@@ -517,6 +517,7 @@ export function createBaseCampaign(mapData, opts = {}) {
   const state = {
     version: '2.6',
     mythicWorld: true,
+    mapVersion: 0,
     turn: 1,
     year: 1100,
     seasonIdx: 0,

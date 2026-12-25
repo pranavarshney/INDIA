@@ -1,0 +1,23 @@
+// Minimal Three.js exports bundled locally into dist/mandala_1100.html (zero CDN calls)
+export {
+  Scene,
+  PerspectiveCamera,
+  WebGLRenderer,
+  PlaneGeometry,
+  ShaderMaterial,
+  Mesh,
+  DataTexture,
+  CanvasTexture,
+  Raycaster,
+  Vector2,
+  Vector3,
+  Plane,
+  NearestFilter,
+  LinearFilter,
+  ClampToEdgeWrapping,
+  RGBAFormat,
+  UnsignedByteType,
+  NoColorSpace,
+  MathUtils,
+  DoubleSide,
+} from 'three';

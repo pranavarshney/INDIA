@@ -2,7 +2,7 @@
 // MANDALA 1100 — Total War-Style Turn-Based Tactical Battle & Auto-Resolve
 // ---------------------------------------------------------------------------
 import { TERRAIN_INFO, UNIT_ORDER, UNIT_TYPES } from './constants.js';
-import { clamp, getKingdomBonuses, recomputeWarScore, totalSoldiers } from './state.js';
+import { clamp, getDateLabel, getKingdomBonuses, recomputeWarScore, totalSoldiers } from './state.js';
 
 export const GRID_W = 9;
 export const GRID_H = 6;
@@ -173,10 +173,10 @@ export function createTacticalBattle(state, atkArmy, defArmy, province) {
     defArmyId: defArmy.id,
     atkOwner: atkArmy.owner,
     defOwner: defArmy.owner,
-    atkName: atkK.name,
-    defName: defK.name,
-    atkColor: atkK.color,
-    defColor: defK.color,
+    atkName: atkK?.name || 'Rebels',
+    defName: defK?.name || 'Rebels',
+    atkColor: atkK?.color || '#7a2e2e',
+    defColor: defK?.color || '#7a2e2e',
     atkGeneral: atkArmy.general,
     defGeneral: defArmy.general,
     playerSide: atkArmy.owner === state.playerId ? 'atk' : 'def',
@@ -302,6 +302,7 @@ export function resolveStrike(battle, att, def, isRanged = false) {
   const atkVal = (att.atk + (!isRanged && !att.charged ? att.charge * 0.45 : 0) + (aTile.atk || 0) + aHillBonus) * strength * counter * terrainFactor;
   const defVal = (def.def + (def.braced ? 5 : 0) + (dTile.def || 0) + dHillBonus) * (def.routing ? 0.55 : 1);
 
+  const isFirstCharge = !isRanged && !att.charged;
   let dmg = Math.max(8, Math.round((atkVal * 2.35 - defVal * 0.72) * (0.88 + Math.random() * 0.24)));
   if (isRanged) {
     dmg = Math.round(dmg * 0.78);
@@ -356,7 +357,7 @@ export function resolveStrike(battle, att, def, isRanged = false) {
     kind: isRanged ? 'arrow' : 'clash',
     x1: att.x, y1: att.y, x2: def.x, y2: def.y,
     dmg, tag, t: 0,
-    heavy: att.type === 'elephant' || (!isRanged && !att.charged && (att.type === 'hcab' || att.type === 'lcab')) || tag === 'SHATTERED!',
+    heavy: att.type === 'elephant' || (isFirstCharge && (att.type === 'hcab' || att.type === 'lcab')) || tag === 'SHATTERED!',
   });
   if (att.type === 'elephant' || tag === 'SHATTERED!') {
     battle.shake = Math.max(battle.shake || 0, tag === 'SHATTERED!' ? 10 : 6);
@@ -762,7 +763,7 @@ export function applyBattleResult(state, atkArmy, defArmy, province, result) {
 
   state.chronicle.unshift({
     turn: state.turn,
-    date: `${['Spring', 'Monsoon', 'Autumn', 'Winter'][state.seasonIdx]} ${state.year}`,
+    date: getDateLabel(state),
     text: `Battle of ${province.name}: ${winK?.name || winArmy.owner} defeated ${loseK?.name || loseArmy.owner} (${result.winner === 'atk' ? result.defLoss : result.atkLoss} slain vs ${result.winner === 'atk' ? result.atkLoss : result.defLoss} lost).`,
     type: 'war',
   });

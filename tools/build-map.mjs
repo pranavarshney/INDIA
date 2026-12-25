@@ -77,7 +77,7 @@ function neInverse(xr, yr) {
 }
 
 const LON_MIN = -179.5, LON_MAX = 179.5;
-const LAT_MIN = -56.5, LAT_MAX = 65.5;
+const LAT_MIN = -56.5, LAT_MAX = 76.5;
 const _neCorners = [];
 for (const lo of [LON_MIN, 0, LON_MAX]) {
   for (const la of [LAT_MIN, 0, LAT_MAX]) _neCorners.push(neForward(lo, la));
@@ -167,8 +167,10 @@ const MAINLAND_LL = [
   // v1.8 Korean Peninsula -> v2.1 East Siberia / Yakutia / Kamchatka / Chukotka -> Arctic return
   ...KOREA_MAINLAND_LL.slice(0, -4),
   ...SIBERIA_EAST_LL,
-  [86.5, 59.3], [79.0, 59.5], [71.5, 59.6], [64.0, 59.6], [56.5, 59.6],
-  [49.0, 59.6], [42.0, 59.6], [35.5, 59.6],
+  // Kara Sea -> Yamal -> Pechora -> Barents/White Sea -> Karelia
+  [81.5, 71.4], [75.8, 70.2], [72.6, 68.4], [71.2, 72.6], [67.4, 71.2],
+  [64.5, 69.1], [58.5, 69.5], [52.8, 68.4], [45.0, 67.8], [41.5, 66.2],
+  [37.2, 64.5],
   // v1.7 Full Europe Coastline (Karelia -> Scandinavia -> Baltic -> North Sea -> Iberia -> Italy -> Balkans -> Greece -> Bosphorus West -> Romania)
   ...EUROPE_COAST_LL,
   // Black Sea North Coast (Danube Delta -> Odessa -> Perekop -> Crimea -> Kerch -> Azov -> Don -> Caucasus)
@@ -253,13 +255,13 @@ const LANKA_POLY = LANKA_LL.map(project);
 const CYPRUS_POLY = CYPRUS_LL.map(project);
 const ALL_ISLANDS_LL = [...ISLANDS_LL, ...V18_ISLANDS_LL, ...AFRICA_ISLANDS_LL, ...AMERICAS_ISLANDS_LL, ...V21_ISLANDS_LL, ...V22_ISLANDS_LL, ...WESTEROS_ISLANDS_LL, ...MIDDLE_EARTH_ISLANDS_LL, ...WARHAMMER_ISLANDS_LL];
 const ISLANDS_XY = ALL_ISLANDS_LL.map(isl => ({ id: isl.id, key: isl.key, name: isl.name, poly: isl.pts.map(project) }));
-const LAND_POLYS = [MAINLAND_POLY, LANKA_POLY, CYPRUS_POLY, ...ISLANDS_XY.map(i => i.poly)]; // 0..66
 const LANDMASS_META = [
   { id: 0, key: 'mainland', poly: MAINLAND_POLY },
   { id: 1, key: 'lanka', poly: LANKA_POLY },
   { id: 2, key: 'cyprus', poly: CYPRUS_POLY },
   ...ISLANDS_XY.map(i => ({ id: i.id, key: i.key, poly: i.poly })),
 ];
+const LAND_POLY_MAP = new Map(LANDMASS_META.map(lm => [lm.id, lm.poly]));
 const INLAND_SEAS_XY = Object.fromEntries(
   Object.entries(INLAND_SEAS_LL).map(([k, arr]) => [k, arr.map(project)])
 );
@@ -1505,7 +1507,7 @@ function uniqueName(raw, fallbackPool, idx) {
 }
 
 function isOnLand(pt, landId = 0) {
-  const poly = LAND_POLYS[landId] || MAINLAND_POLY;
+  const poly = LAND_POLY_MAP.get(landId) || MAINLAND_POLY;
   if (!pointInPoly(pt, poly)) return false;
   if (landId === 0 || landId === 35) {
     for (let i = 0; i < INLAND_SEAS_LIST.length; i++) {
@@ -1666,7 +1668,7 @@ function polyCentroid(poly) {
 }
 
 // Compute Voronoi cell for seed i within its landmass group (mainland vs Lanka)
-function computeVoronoiCells(pts) {
+function computeVoronoiCells(pts, computeEdges = true) {
   // Build ocean ghost seeds around Gulf of Khambhat, Gulf of Kutch, Palk Strait & outer bbox
   const bbox = [[-40, -40], [MAP_W + 40, -40], [MAP_W + 40, MAP_H + 40], [-40, MAP_H + 40]];
   const cells = [];
@@ -1700,6 +1702,8 @@ function computeVoronoiCells(pts) {
     cells.push(cell);
   }
 
+  if (!computeEdges) return { cells, adjSet, sharedEdges };
+
   // Detect shared Voronoi edges by checking which neighbor bisector contains each edge midpoint
   // (and ensuring the midpoint actually lies on land for cross-gulf/inland-sea safety!)
   for (let i = 0; i < pts.length; i++) {
@@ -1719,6 +1723,7 @@ function computeVoronoiCells(pts) {
       let bestDiff = 0.8;
       for (let j = 0; j < pts.length; j++) {
         if (i === j || pts[j].landId !== si.landId) continue;
+        if (Math.abs(pts[j].x - mx) > di + 1.0 || Math.abs(pts[j].y - my) > di + 1.0) continue;
         const dj = Math.hypot(mx - pts[j].x, my - pts[j].y);
         const diff = Math.abs(dj - di);
         if (diff < bestDiff) {
@@ -1744,7 +1749,7 @@ function computeVoronoiCells(pts) {
 
 // Run Lloyd relaxation iterations (anchoring capital/historical anchors softly so cities stay near true spot!)
 for (let pass = 0; pass < 4; pass++) {
-  const { cells } = computeVoronoiCells(seeds);
+  const { cells } = computeVoronoiCells(seeds, false);
   for (let i = 0; i < seeds.length; i++) {
     const s = seeds[i];
     // Clamp vertices roughly toward land when computing centroid (sample clipped grid inside cell bbox)
@@ -1777,7 +1782,94 @@ for (let pass = 0; pass < 4; pass++) {
 }
 
 // Final Voronoi pass
-const { cells, adjSet, sharedEdges } = computeVoronoiCells(seeds);
+const { cells, adjSet, sharedEdges } = computeVoronoiCells(seeds, true);
+
+// Subdivide shared Voronoi edges deterministically with midpoint displacement
+// Keyed by canonical unordered quantized endpoints so adjacent provinces share exact vertices (zero gaps!)
+function _edgeHash(a, b, salt) {
+  let h = 2166136261 ^ salt;
+  const vals = [a, b, Math.floor(salt * 31)];
+  for (let k = 0; k < vals.length; k++) {
+    h = Math.imul(h ^ (vals[k] | 0), 16777619);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0x5bd1e995);
+    h ^= h >>> 15;
+  }
+  return ((h >>> 0) / 4294967296); // [0, 1)
+}
+
+function subdivideOrganicBorders(polyCells) {
+  const edgeCache = new Map();
+  const qPt = (x, y) => `${Math.round(x * 2)},${Math.round(y * 2)}`;
+  const roundHalf = (v) => Math.round(v * 2) / 2;
+
+  function getInteriorPoints(p1, p2) {
+    const k1 = qPt(p1[0], p1[1]);
+    const k2 = qPt(p2[0], p2[1]);
+    if (k1 === k2) return [];
+    const flipped = k1 > k2;
+    const key = flipped ? `${k2}|${k1}` : `${k1}|${k2}`;
+    let cached = edgeCache.get(key);
+    if (!cached) {
+      const a = flipped ? [p2[0], p2[1]] : [p1[0], p1[1]];
+      const b = flipped ? [p1[0], p1[1]] : [p2[0], p2[1]];
+      const dx0 = b[0] - a[0];
+      const dy0 = b[1] - a[1];
+      const baseLen = Math.hypot(dx0, dy0);
+      // Skip tiny degenerate corners or far-off outer bbox segments
+      const isOuter = (a[0] < -20 || a[0] > MAP_W + 20 || a[1] < -20 || a[1] > MAP_H + 20)
+        && (b[0] < -20 || b[0] > MAP_W + 20 || b[1] < -20 || b[1] > MAP_H + 20);
+      if (baseLen < 4.5 || isOuter) {
+        cached = [];
+      } else {
+        const depth = baseLen >= 34 ? 3 : 2;
+        const seedA = Math.imul(Math.round(a[0] * 2), 73856093) ^ Math.imul(Math.round(a[1] * 2), 19349663);
+        const seedB = Math.imul(Math.round(b[0] * 2), 83492791) ^ Math.imul(Math.round(b[1] * 2), 2971215073);
+        let pts = [a, b];
+        let amp = Math.min(baseLen * 0.135, 3.6);
+        for (let lv = 0; lv < depth; lv++) {
+          const next = [pts[0]];
+          for (let s = 0; s < pts.length - 1; s++) {
+            const u = pts[s], v = pts[s + 1];
+            const ex = v[0] - u[0], ey = v[1] - u[1];
+            const slen = Math.hypot(ex, ey);
+            if (slen > 1.2) {
+              const nx = -ey / slen, ny = ex / slen;
+              const r = _edgeHash(seedA ^ (lv * 97), seedB ^ (s * 131), (lv + 1) * 17 + s * 7);
+              // Slight bias away from zero so borders stay visibly hand-drawn
+              const signed = (r * 2 - 1);
+              const d = signed * Math.min(amp, slen * 0.22);
+              next.push([roundHalf((u[0] + v[0]) * 0.5 + nx * d), roundHalf((u[1] + v[1]) * 0.5 + ny * d)]);
+            }
+            next.push(v);
+          }
+          pts = next;
+          amp *= 0.52;
+        }
+        cached = pts.slice(1, -1);
+      }
+      edgeCache.set(key, cached);
+    }
+    if (!cached.length) return cached;
+    return flipped ? cached.slice().reverse() : cached;
+  }
+
+  for (let i = 0; i < polyCells.length; i++) {
+    const cell = polyCells[i];
+    if (cell.length < 3) continue;
+    const out = [];
+    for (let e = 0; e < cell.length; e++) {
+      const p1 = cell[e];
+      const p2 = cell[(e + 1) % cell.length];
+      out.push([roundHalf(p1[0]), roundHalf(p1[1])]);
+      const mid = getInteriorPoints(p1, p2);
+      for (let m = 0; m < mid.length; m++) out.push(mid[m]);
+    }
+    polyCells[i] = out;
+  }
+  console.log(`Organic borders: subdivided ${edgeCache.size} unique Voronoi edges.`);
+}
+subdivideOrganicBorders(cells);
 
 // Assign non-fixed filler seeds to the nearest fixed-owner anchor inside the same region (authentic organic borders!)
 for (let i = 0; i < seeds.length; i++) {
@@ -2531,7 +2623,7 @@ const MAJOR_FORTS = new Set([
 
 const provinces = seeds.map((s, i) => {
   const r = regionMap[s.regionId];
-  const poly = LAND_POLYS[s.landId] || MAINLAND_POLY;
+  const poly = LAND_POLY_MAP.get(s.landId) || MAINLAND_POLY;
   const coastDist = distToPolyBoundary([s.x, s.y], poly);
   const nearCoast = s.isPort || (coastDist < 13 && !LANDLOCKED_REGIONS.has(s.regionId));
   const riverDist = minDistToRivers([s.x, s.y]);
@@ -2842,7 +2934,7 @@ const compactData = {
     r: p.region, o: p.owner, t: p.terrain, rv: p.river, c: p.coast, sc: p.sacred,
     lk: p.landId, rl: p.rel, cu: p.cul, tr: p.trade, g: p.good,
     tx: p.tax, pr: p.prod, mn: p.man, f: p.fort, a: p.adj,
-    p: p.poly.map(([vx, vy]) => [Math.round(vx), Math.round(vy)]),
+    p: p.poly.map(([vx, vy]) => [Math.round(vx * 2) / 2, Math.round(vy * 2) / 2]),
   })),
   edges: sharedEdges.map(e => [e[0], e[1], Math.round(e[2]), Math.round(e[3]), Math.round(e[4]), Math.round(e[5])]),
 };

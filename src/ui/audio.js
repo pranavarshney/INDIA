@@ -73,41 +73,43 @@ class SoundEngine {
     this.unlock();
     const now = ctx.currentTime;
     this.musicGain.gain.setTargetAtTime(0.32, now, 0.8);
-    if (this._droneNodes.length > 0) return;
 
-    // Warm Tanpura Sa (C3 130.81), Pa (G3 196.00), Sa (C4 261.63) with gentle detune & LP filter
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 540;
-    lp.Q.value = 1.6;
-    lp.connect(this.musicGain);
+    if (this._droneNodes.length === 0) {
+      // Warm Tanpura Sa (C3 130.81), Pa (G3 196.00), Sa (C4 261.63) with gentle detune & LP filter
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 540;
+      lp.Q.value = 1.6;
+      lp.connect(this.musicGain);
 
-    const freqs = [130.81, 131.35, 196.0, 261.63];
-    for (let i = 0; i < freqs.length; i++) {
-      const osc = ctx.createOscillator();
-      osc.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
-      osc.frequency.value = freqs[i];
-      const g = ctx.createGain();
-      g.gain.value = i < 2 ? 0.045 : (i === 2 ? 0.032 : 0.022);
-      const lfo = ctx.createOscillator();
-      lfo.frequency.value = 0.09 + i * 0.035;
-      const lg = ctx.createGain();
-      lg.gain.value = i < 2 ? 0.018 : 0.012;
-      lfo.connect(lg);
-      lg.connect(g.gain);
-      osc.connect(g);
-      g.connect(lp);
-      osc.start();
-      lfo.start();
-      this._droneNodes.push(osc, lfo);
+      const freqs = [130.81, 131.35, 196.0, 261.63];
+      for (let i = 0; i < freqs.length; i++) {
+        const osc = ctx.createOscillator();
+        osc.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
+        osc.frequency.value = freqs[i];
+        const g = ctx.createGain();
+        g.gain.value = i < 2 ? 0.045 : (i === 2 ? 0.032 : 0.022);
+        const lfo = ctx.createOscillator();
+        lfo.frequency.value = 0.09 + i * 0.035;
+        const lg = ctx.createGain();
+        lg.gain.value = i < 2 ? 0.018 : 0.012;
+        lfo.connect(lg);
+        lg.connect(g.gain);
+        osc.connect(g);
+        g.connect(lp);
+        osc.start();
+        lfo.start();
+        this._droneNodes.push(osc, lfo);
+      }
     }
 
+    if (this._ragaTimer) return;
     // Gentle sparse Raga Yaman (peace) or Raga Bhairav (war) plucked tones
     const yaman = [261.63, 293.66, 329.63, 369.99, 392.0, 440.0, 493.88, 523.25];
     const bhairav = [261.63, 277.18, 329.63, 349.23, 392.0, 415.30, 493.88, 523.25];
     let step = 0;
     const pluckNext = () => {
-      if (!this.musicOn || !this.ctx) return;
+      if (!this.musicOn || !this.ctx) { this._ragaTimer = null; return; }
       const scale = this._atWar ? bhairav : yaman;
       const idx = (Math.random() < 0.65)
         ? (step + (Math.random() > 0.5 ? 1 : -1) + scale.length) % scale.length

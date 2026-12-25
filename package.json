@@ -1,0 +1,24 @@
+{
+  "name": "mandala-1100",
+  "version": "1.0.0",
+  "description": "A turn-based medieval Indian 4X grand strategy game (1100–1200 CE) combining EU4-style realm management and diplomacy with Total War-style turn-based tactical battles across a 500-province map of the Indian subcontinent.",
+  "main": "index.js",
+  "scripts": {
+    "build": "node tools/bundle.mjs",
+    "build:map": "node tools/build-map.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pranavarshney/INDIA.git"
+  },
+  "keywords": [],
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/pranavarshney/INDIA/issues"
+  },
+  "homepage": "https://github.com/pranavarshney/INDIA#readme",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.172.0"
+  }
+}

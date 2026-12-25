@@ -61,6 +61,10 @@ export function addLog(state, text, type = 'info') {
   if (state.chronicle.length > 90) state.chronicle.length = 90;
 }
 
+function bumpMap(state) {
+  state.mapVersion = (state.mapVersion || 0) + 1;
+}
+
 // ---------------------------------------------------------------------------
 // PLAYER / KINGDOM ACTIONS
 // ---------------------------------------------------------------------------
@@ -77,6 +81,7 @@ export function developProvince(state, kid, provId, stat) {
   k[mpKey] -= cost;
   p[stat] = cur + 1;
   k.prestige = clamp(k.prestige + 0.5, 0, 100);
+  bumpMap(state);
   return { ok: true, msg: `Developed ${p.name} ${stat} to ${p[stat]} (-${cost} ${mpKey.toUpperCase()}).` };
 }
 
@@ -96,6 +101,7 @@ export function coreProvince(state, kid, provId) {
   if (usedClaim) delete k.claims[provId];
   p.autonomy = Math.min(p.autonomy, 20);
   p.unrest = Math.max(0, p.unrest - 15);
+  bumpMap(state);
   return { ok: true, msg: `${p.name} integrated as a core (-${cost} ADM${usedClaim ? ', -35% claim used' : ''}).` };
 }
 
@@ -246,7 +252,8 @@ export function moveArmy(state, armyId, destProvId) {
     state.kingdoms[targetOwner]?.vassalOf === army.owner ||
     state.kingdoms[army.owner]?.allies?.[targetOwner] ||
     areEnemies(state, army.owner, targetOwner) ||
-    targetOwner === 'rebels';
+    targetOwner === 'rebels' ||
+    army.owner === 'rebels';
 
   if (!allowed) {
     return { ok: false, msg: `At peace with ${state.kingdoms[targetOwner]?.name || targetOwner}. Declare War or ally first.` };
@@ -401,6 +408,7 @@ export function sendGift(state, from, to) {
   kb.gold += 60;
   ka.relations[to] = clamp((ka.relations[to] || 0) + 32, -200, 200);
   kb.relations[from] = clamp((kb.relations[from] || 0) + 32, -200, 200);
+  bumpMap(state);
   return { ok: true, msg: `Sent 60g gift to ${kb.name} (+32 opinion).` };
 }
 
@@ -410,6 +418,7 @@ export function improveRelations(state, from, to) {
   ka.dip -= 20;
   ka.relations[to] = clamp((ka.relations[to] || 0) + 24, -200, 200);
   kb.relations[from] = clamp((kb.relations[from] || 0) + 24, -200, 200);
+  bumpMap(state);
   return { ok: true, msg: `Envoys improved standing with ${kb.name} (+24 opinion).` };
 }
 
@@ -424,6 +433,7 @@ export function forgeAlliance(state, from, to) {
   kb.allies[from] = true;
   ka.relations[to] = clamp(op + 25, -200, 200);
   kb.relations[from] = clamp((kb.relations[from] || 0) + 25, -200, 200);
+  bumpMap(state);
   addLog(state, `${ka.name} forged an alliance with ${kb.name}.`, 'diplomacy');
   return { ok: true, msg: `Allied with ${kb.name}!` };
 }
@@ -435,6 +445,7 @@ export function breakAlliance(state, from, to) {
   delete kb.allies[from];
   ka.relations[to] = clamp((ka.relations[to] || 0) - 40, -200, 200);
   kb.relations[from] = clamp((kb.relations[from] || 0) - 40, -200, 200);
+  bumpMap(state);
   return { ok: true, msg: `Ended alliance with ${kb.name}.` };
 }
 
@@ -486,6 +497,7 @@ export function fabricateClaim(state, from, provId) {
   if (ka.dip < stats.cost) return { ok: false, msg: `Need ${stats.cost} DIP.` };
   ka.dip -= stats.cost;
   ka.claims[provId] = true;
+  bumpMap(state);
   const detected = Math.random() >= stats.undetectedChance;
   if (detected) {
     kb.relations[from] = clamp((kb.relations[from] || 0) - 8, -200, 200);
@@ -508,6 +520,7 @@ export function demandVassalage(state, from, to) {
   kb.vassalSince = state.turn;
   ka.allies[to] = true;
   kb.allies[from] = true;
+  bumpMap(state);
   addLog(state, `${kb.name} swore fealty as a tributary vassal of ${ka.name}.`, 'diplomacy');
   return { ok: true, msg: `${kb.name} accepted vassalage!` };
 }
@@ -548,6 +561,7 @@ export function declareWar(state, from, to, cb = 'Conquest') {
     score: 0,
     battles: 0,
   });
+  bumpMap(state);
 
   if (from === state.playerId || to === state.playerId || defenders.includes(state.playerId)) {
     addLog(state, `WAR! ${ka.name} declared ${cb} War on ${kb.name}${defenders.length > 1 ? ` (+${defenders.length - 1} allies)` : ''}!`, 'war');
@@ -650,6 +664,7 @@ export function negotiatePeace(state, proposer, target, terms = {}) {
   state.wars = state.wars.filter(w => w.id !== war.id);
   for (const w of state.wars) recomputeWarScore(state, w);
   refreshSacredBonuses(state);
+  bumpMap(state);
   if (proposer === state.playerId && cost > 0) {
     kp.prestige = clamp(kp.prestige + 10, 0, 100);
     state.stats.warsWon++;
@@ -766,6 +781,9 @@ export function endTurn(state) {
         general: { name: 'Rebel Leader', command: 2, tactics: 2, trait: 'Iron Wall' },
         acted: false,
       });
+      if (!state.armies.some(a => a.provId === p.id && a.owner !== 'rebels')) {
+        captureProvinceControl(state, p, 'rebels');
+      }
       addLog(state, `REBELLION! Peasants & nobles rose up in ${p.name}!`, 'warn');
     }
 
@@ -845,7 +863,7 @@ export function endTurn(state) {
 
   // 4b. Dynamic Succession & Disloyal Governor Check (yearly; crises strike empires > 250 provs!)
   if (isNewYear) {
-    tickSuccessionAndGovernors(state);
+    tickSuccessionAndGovernors(state, ecoOwned);
   }
 
   // 5. Run Smart AI Kingdoms (single-pass spatial & economy cache for sub-30ms turns!)
@@ -882,6 +900,7 @@ function runAITurns(state, cachedNodes = null) {
 
   const aiList = Object.values(state.kingdoms).filter(k => k.alive && k.id !== state.playerId);
   for (const k of aiList) {
+    if (state.pendingBattle) break;
     // 1. Tech up if affordable
     for (const br of ['mil', 'adm', 'dip']) {
       const next = TECHS[br].find(t => t.tier === (k.tech[br] || 0) + 1);
@@ -1016,6 +1035,18 @@ function runAITurns(state, cachedNodes = null) {
           if (step) moveArmy(state, a.id, step.id);
         }
       }
+    }
+  }
+
+  // 8. Rebel armies march into adjacent non-rebel provinces
+  const rebelArmies = armyByOwner.get('rebels') || [];
+  for (const ra of rebelArmies) {
+    if (state.pendingBattle) break;
+    const curP = state.provinces[ra.provId];
+    if (!curP || curP.siege?.attacker === 'rebels') continue;
+    const opts = curP.adj.map(id => state.provinces[id]).filter(np => np && np.controller !== 'rebels');
+    if (opts.length > 0 && Math.random() < 0.65) {
+      moveArmy(state, ra.id, pick(opts).id);
     }
   }
 }
@@ -1212,12 +1243,12 @@ export function pacifyGovernors(state, kid, method = 'gold') {
   return { ok: true, msg: 'Rotated governors (-65 ADM, -24% Disloyalty).' };
 }
 
-function tickSuccessionAndGovernors(state) {
+function tickSuccessionAndGovernors(state, ownedMap = null) {
   for (const k of Object.values(state.kingdoms)) {
     if (!k.alive) continue;
     k.rulerAge = (k.rulerAge || 32) + 1;
     k.reignYears = (k.reignYears || 1) + 1;
-    const owned = getKingdomProvinces(state, k.id);
+    const owned = ownedMap ? (ownedMap.get(k.id) || []) : getKingdomProvinces(state, k.id);
     const overext = getEmpireOverextension(owned.length);
 
     // 1. Disloyal Governor Accumulation (empires > 250 provinces)
@@ -1344,6 +1375,9 @@ export function resolveEventChoice(state, optionIdx) {
         units: rUnits, peakUnits: { ...rUnits }, morale: 85, movesLeft: 1, maxMoves: 2, stance: 'march',
         general: makeGeneral('Pretender', 2), acted: false,
       });
+      if (!state.armies.some(a => a.provId === rp.id && a.owner !== 'rebels')) {
+        captureProvinceControl(state, rp, 'rebels');
+      }
       addLog(state, `PRETENDER REVOLT! Rebel host gathers at ${rp.name}!`, 'warn');
     }
   }
@@ -1690,6 +1724,7 @@ export function royalMarriage(state, from, to) {
   kb.marriages[from] = true;
   ka.relations[to] = clamp((ka.relations[to] || 0) + 22, -200, 200);
   kb.relations[from] = clamp((kb.relations[from] || 0) + 22, -200, 200);
+  bumpMap(state);
   addLog(state, `${ka.name} celebrated a Royal Marriage with ${kb.name} (+22 opinion, +0.12 Prestige/t).`, 'diplomacy');
   return { ok: true, msg: `Royal Marriage sealed with ${kb.name}!` };
 }
@@ -1703,6 +1738,7 @@ export function insultRival(state, from, to) {
   ka.relations[to] = clamp((ka.relations[to] || 0) - 35, -200, 200);
   kb.relations[from] = clamp((kb.relations[from] || 0) - 35, -200, 200);
   ka.prestige = clamp(ka.prestige + 6, 0, 100);
+  bumpMap(state);
   addLog(state, `${ka.name} dispatched a scornful envoy to ${kb.name} (+6 Prestige, −35 opinion).`, 'diplomacy');
   return { ok: true, msg: `Insulted ${kb.name} (+6 Prestige, −35 opinion).` };
 }
@@ -1719,6 +1755,7 @@ export function callAllyToWar(state, caller, allyId, warId) {
   else if (war.defenders.includes(caller)) war.defenders.push(allyId);
   else return { ok: false, msg: 'You are not in this war.' };
   recomputeWarScore(state, war);
+  bumpMap(state);
   addLog(state, `${al.name} answered ${ka.name}'s Call to Arms!`, 'war');
   return { ok: true, msg: `${al.name} joined your war!` };
 }
@@ -1752,6 +1789,7 @@ export function annexVassal(state, overlord, vassalId) {
   kb.capital = -1;
   kb.vassalOf = null;
   refreshSacredBonuses(state);
+  bumpMap(state);
   addLog(state, `INTEGRATION: ${kb.name} peacefully merged into ${ka.name} (${vProvs.length} core provinces, −${cost} DIP)!`, 'royal');
   return { ok: true, msg: `Integrated ${kb.name} (+${vProvs.length} cores)!` };
 }
@@ -1769,6 +1807,7 @@ export function moveCapital(state, kid, provId) {
   k.capital = provId;
   p.isCapital = true;
   if (p.fort < 1) { p.fort = 1; p.buildings.fort = 1; }
+  bumpMap(state);
   addLog(state, `${k.name} relocated its imperial seat to ${p.name}!`, 'royal');
   return { ok: true, msg: `Court relocated to ${p.name} (−100 ADM).` };
 }
@@ -1851,6 +1890,8 @@ export function hireMercenaries(state, kid, provId) {
   units.sword = 600;
   units.archer = 300;
   units.lcab = 300;
+  const general = makeGeneral(null, 2);
+  const maxMoves = getArmyMaxMoves({ general });
   const army = {
     id: state.nextArmyId++,
     owner: kid,
@@ -1859,10 +1900,10 @@ export function hireMercenaries(state, kid, provId) {
     units,
     peakUnits: { ...units },
     morale: 95,
-    movesLeft: 2,
-    maxMoves: 3,
+    movesLeft: maxMoves,
+    maxMoves,
     stance: 'march',
-    general: makeGeneral(null, 2),
+    general,
     acted: false,
   };
   state.armies.push(army);
@@ -1882,6 +1923,7 @@ export function convertProvinceFaith(state, kid, provId) {
   const old = p.rel;
   p.rel = k.rel;
   p.unrest = Math.max(0, p.unrest - 12);
+  bumpMap(state);
   return { ok: true, msg: `Converted ${p.name} from ${old} to ${k.rel} (−${cost} ADM, −12 unrest).` };
 }
 

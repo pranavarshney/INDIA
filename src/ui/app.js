@@ -3,8 +3,8 @@
 // ---------------------------------------------------------------------------
 import {
   BUILDINGS, CUSTOM_SWATCHES, EMBLEMS, EMPIRE_OVEREXT_THRESHOLD, GOVERNMENTS, ROYAL_DECREES,
-  RULER_TRAITS, SACRED_SEATS, SACRED_SEAT_BONUSES, SEASONS, TECHS, TERRAIN_INFO, TRADE_GOODS,
-  TRADE_NODES, UNIT_ORDER, UNIT_TYPES,
+  RELIGION_COLORS, RULER_TRAITS, SACRED_SEATS, SACRED_SEAT_BONUSES, SEASONS, TECHS, TERRAIN_INFO,
+  TRADE_GOODS, TRADE_NODES, UNIT_ORDER, UNIT_TYPES,
 } from '../engine/constants.js';
 import {
   calcEconomy, calcKingdomScore, classifyRealmRegion, computeTradeNodes, createBaseCampaign,
@@ -48,26 +48,6 @@ function getSaveSummary(key) {
     if (!k) return null;
     return `${k.name} · ${s.year} CE · T${s.turn}`;
   } catch { return null; }
-}
-
-function classifyRegion(reg = '') {
-  const r = String(reg || '').toLowerCase();
-  if (/atlantis|mu_|el_dorado|shambhala|agartha|latveria|graustark|luggnagg|madripoor|westeros|beyond_wall|iron_islands|reach|vale|dorne|stormlands|riverlands|crownlands|westerlands|gondor|rohan|mordor|eriador|rivendell|lothlorien|erebor|isengard|harad|empire|bretonnia|sylvania|kislev|dwarfs|badlands|estalia|tilea|norsca/.test(r)) return 'Mythic';
-  if (/north_america|woodland|plains_southwest|pacific_northwest|mesoamerica|caribbean|andes|amazon|patagonia|greenland/.test(r)) return 'Americas';
-  if (/maghreb|west_africa|ethiopia|swahili|congo|southern_africa|madagascar/.test(r)) return 'Africa';
-  if (/europe|iberia|italy|france|britain|scandinavia|germany|poland|hungary|balkans|rus|steppe|iceland/.test(r)) return 'Europe';
-  if (/china|korea|japan|viet|khmer|malay|sumatra|java|borneo|philippines|moluccas|australia|papua|tasmania|zealand|polynesia|siberia|ryukyu|tibet|mongol|persia|khorasan|transoxiana|anatolia|levant|mesopotamia|arabia|burma|pagan|shan|lanka/.test(r)) return 'Asia';
-  return 'India';
-}
-
-function realmRegion(state, kid) {
-  const k = state.kingdoms[kid];
-  if (!k) return 'India';
-  const id = String(kid || '');
-  if (/^(poseidonis|orichalcum|atlas_heg|eumelos|gadeiros|mu_empire|el_dorado|shambhala|agartha|latveria|graustark|luggnagg|madripoor|westeros_north|beyond_wall|riverlands|westerlands|the_vale|crownlands|the_reach|stormlands|dorne|iron_islands|gondor|rohan|mordor|eriador_shire|rivendell_misty|lothlorien_mirkwood|erebor_dale|isengard_dunland|harad_umbar|the_empire|bretonnia|sylvania|kislev|dwarfs_wem|greenskins|estalia_tilea|norsca)$/.test(id)) return 'Mythic';
-  if (/^(chola|wchalukya|eganga|pala|sena|gahadavala|solanki|paramara|chahamana|chandella|kalachuri|lohara|sumra|tomara|hoysala|kakatiya|yadava|pandya|chera|lanka|kamarupa|mewar|marwar|jaisalmer|shilahara|kadamba|kosala|kangra|nepal|ladakh|tripura|maldives|andaman)$/.test(id)) return 'India';
-  const cap = state.provinces[k.capital];
-  return classifyRegion(cap?.region || '');
 }
 
 function esc(s) {
@@ -207,7 +187,7 @@ export function bootMandalaGame(mapData) {
   // -------------------------------------------------------------------------
   // MAP POINTER / DRAG / ZOOM / BRUSH INTERACTION
   // -------------------------------------------------------------------------
-  let isDown = false, dragging = false, movedDist = 0;
+  let isDown = false, dragging = false, movedDist = 0, miniDrag = false;
   let lastX = 0, lastY = 0;
   let paintingCustom = false;
   let activePointers = new Map();
@@ -329,6 +309,7 @@ export function bootMandalaGame(mapData) {
   });
 
   window.addEventListener('pointerup', (e) => {
+    miniDrag = false;
     activePointers.delete(e.pointerId);
     if (activePointers.size < 2) lastPinchDist = 0;
     if (!isDown) return;
@@ -642,7 +623,7 @@ export function bootMandalaGame(mapData) {
     const q = (ui.pickSearch || '').trim().toLowerCase();
     const reg = ui.pickRegion || 'All';
     const allList = Object.values(state.kingdoms).filter(k => k.alive)
-      .map(k => ({ k, cnt: getKingdomProvinces(state, k.id).length, grp: realmRegion(state, k.id) }))
+      .map(k => ({ k, cnt: getKingdomProvinces(state, k.id).length, grp: classifyRealmRegion(state, k.id) }))
       .sort((a, b) => b.cnt - a.cnt);
     const list = allList.filter(({ k, grp }) =>
       (reg === 'All' || (reg === 'Featured' ? FEATURED_REALMS.has(k.id) : grp === reg)) &&
@@ -828,7 +809,7 @@ export function bootMandalaGame(mapData) {
             </div>
             <div class="field"><label>State Faith</label>
               <select id="sel-crel">
-                ${['Shaiva','Vaishnava','Buddhist','Vajrayana','Shinto','Confucian','Tengrist','Animist','Dreaming','Coptic','Orthodox','Catholic','Jain','Sunni','Ismaili','Shakta'].map(r => `<option ${ui.customRel===r?'selected':''}>${r}</option>`).join('')}
+                ${Object.keys(RELIGION_COLORS).map(r => `<option value="${esc(r)}" ${ui.customRel===r?'selected':''}>${esc(r)}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -996,7 +977,6 @@ export function bootMandalaGame(mapData) {
               <span class="lbl">Satraps</span>
               <span class="val" style="color:${(k.govDisloyalty || 0) >= 60 ? '#ff8b78' : ((k.govDisloyalty || 0) >= 35 ? '#f5cf6e' : '#7ae09d')}">${Math.round(100 - (k.govDisloyalty || 0))}%</span>
             </div>
-            <button class="btn btn-sm btn-parch" id="btn-hire-merc" style="width:100%;" title="Instant 1,200 veterans (600 Sword, 300 Arch, 300 Lt Cav) for 0 Manpower!">Hire Free Company (180g · 0 mp)</button>
           ` : ''}
         </div>
         <div class="hud-actions">
@@ -1102,7 +1082,6 @@ export function bootMandalaGame(mapData) {
     // Minimap pan interaction (click or drag!)
     const mini = document.getElementById('minimap-canvas');
     if (mini) {
-      let miniDrag = false;
       const panFromMini = (e) => {
         const rect = mini.getBoundingClientRect();
         const fx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -1112,7 +1091,6 @@ export function bootMandalaGame(mapData) {
       };
       mini.addEventListener('pointerdown', (e) => { miniDrag = true; panFromMini(e); e.stopPropagation(); });
       mini.addEventListener('pointermove', (e) => { if (miniDrag) { panFromMini(e); e.stopPropagation(); } });
-      window.addEventListener('pointerup', () => { miniDrag = false; });
       renderer.renderMinimap(mini, state, ui);
     }
 

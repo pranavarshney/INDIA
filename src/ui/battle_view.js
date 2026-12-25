@@ -264,7 +264,6 @@ export function drawBattleCanvas(canvas, battle) {
       r.rx = r.x; r.ry = r.y;
     }
 
-    const u = UNIT_TYPES[r.type];
     const px = r.rx * CELL_W + 7;
     const py = r.ry * CELL_H + 6;
     const rw = CELL_W - 14;
@@ -285,7 +284,7 @@ export function drawBattleCanvas(canvas, battle) {
     const cg = ctx.createLinearGradient(px, py, px, py + rh);
     cg.addColorStop(0, r.routing ? '#4f403b' : bg);
     cg.addColorStop(1, r.routing ? '#2d2420' : '#18100a');
-    ctx.fillStyle = r.routing ? '#403430' : bg;
+    ctx.fillStyle = cg;
     ctx.strokeStyle = isSel ? '#fff5be' : (r.braced ? '#7ce8ff' : '#f0cf7d99');
     ctx.lineWidth = isSel ? 3 : 1.7;
     ctx.beginPath();
@@ -524,6 +523,8 @@ export function handleBattleClick(battle, canvas, clientX, clientY, onUpdate) {
       onUpdate();
       return;
     }
+    battle.selectedId = null;
+    onUpdate();
   }
 }
 
@@ -549,6 +550,7 @@ export function braceSelectedUnit(battle, onUpdate) {
   battle.lastMove = null;
   sel.morale = Math.min(sel.maxMorale, sel.morale + 5);
   battle.log.unshift(`${sel.name} forms a braced Shield Wall (+5 Def, +5 Morale).`);
+  if (battle.log.length > 6) battle.log.pop();
   battle.selectedId = null;
   sfx.click();
   onUpdate();

@@ -343,10 +343,10 @@ export const EMBLEMS = [
 ];
 
 export const GOVERNMENTS = [
-  { id: 'mandala', name: 'Feudal Mandala', desc: '+10% Vassal Tribute, +10% Manpower' },
-  { id: 'thalassocracy', name: 'Merchant Thalassocracy', desc: '+20% Trade Income, -10% Port Build Cost' },
+  { id: 'mandala', name: 'Feudal Mandala', desc: '+15% Vassal Tribute, +10% Supply' },
+  { id: 'thalassocracy', name: 'Merchant Thalassocracy', desc: '+22% Trade Income, -8% Build Cost' },
   { id: 'rajput', name: 'Rajput Confederacy', desc: '+12% Cavalry Attack, +10 Morale' },
-  { id: 'sultanate', name: 'Imperial Sultanate', desc: '+10% Army Discipline, -15% Coring Cost' },
+  { id: 'sultanate', name: 'Imperial Sultanate', desc: '+8% Army Attack, -15% Coring Cost' },
   { id: 'monastic', name: 'Monastic Realm', desc: '+1 ADM/turn, -2 Unrest globally' },
 ];
 
@@ -674,7 +674,7 @@ export const GENERAL_NAMES = [
   'Cleito', 'Ampheres', 'Atlas', 'Gadeiros', 'Eumelos', 'Ra-Mu', 'Zipa Manoa', 'Rigden', 'Victor', 'Prince Rudolf', 'Traldra', 'Patch',
   'Robb Stark', 'Jon Snow', 'Tywin', 'Jaime', 'Randyll Tarly', 'Bronze Yohn', 'Stannis', 'Oberyn', 'Euron', 'Tormund', 'Blackfish', 'Davos',
   'Aragorn', 'Boromir', 'Faramir', 'Theoden', 'Eomer', 'Witch-king', 'Gothmog', 'Glorfindel', 'Haldir', 'Thorin', 'Dain', 'Lurtz',
-  'Karl Franz', 'Gelt', 'Louen', 'Bohemond WH', 'Vlad', 'Katarin', 'Boris', 'Thorgrim', 'Ungrim', 'Grimgor', 'Skarsnik', 'Wulfrik',
+  'Karl Franz', 'Gelt', 'Louen', 'Bohemond of Bastonne', 'Vlad', 'Katarin', 'Boris', 'Thorgrim', 'Ungrim', 'Grimgor', 'Skarsnik', 'Wulfrik',
 ];
 
 export const ARMY_NAMES = [

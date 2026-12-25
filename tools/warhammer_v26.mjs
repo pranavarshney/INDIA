@@ -121,7 +121,7 @@ function _gridInPoly(poly, count, stepLon, stepLat, skipCenters = []) {
   return out;
 }
 
-// 39 Canonical Key Seats across the Old World
+// 43 Canonical Key Seats across the Old World
 const _owKeySeats = [
   // The Empire (12 seats)
   ['Altdorf', -110.2, -26.8, 'the_empire', true, true, true, 8],
@@ -267,7 +267,7 @@ for (const [name, lo, la, owner, isCap, isSac, isPort, dev] of _owKeySeats) {
 for (const [owner, list] of Object.entries(_buckets)) {
   list.forEach((pt, idx) => {
     const nm = _pickName(owner, idx);
-    const isEdge = pt.lo < -126.5 || pt.lo > -87.2 || pt.la > -16.8 || pt.la < -42.5;
+    const isEdge = pt.lo < -126.5 || pt.la > -16.8 || pt.la < -42.5;
     _owAnchors.push([nm, pt.lo, pt.la, 'old_world_reg', owner, false, false, isEdge, owner === 'norsca' ? 0 : 2, 65]);
   });
 }
@@ -296,7 +296,7 @@ export const WARHAMMER_MAJOR_FORTS = new Set([
 export function classifyWarhammerTerrain(s, lon, lat, nearRiver, nearCoast, rand) {
   if (s.regionId === 'sartosa_reg') return 'Coast';
   if (s.regionId !== 'old_world_reg') return null;
-  if (s.owner === 'dwarfs_wem') return nearCoast ? 'Coast' : 'Mountains';
+  if (s.owner === 'dwarfs_wem') return s.name === 'Barak Varr' ? 'Coast' : 'Mountains';
   if (s.owner === 'norsca') return nearCoast ? 'Coast' : (rand() < 0.55 ? 'Mountains' : 'Forest');
   if (s.owner === 'kislev') return nearCoast ? 'Coast' : (nearRiver ? 'Plains' : (rand() < 0.45 ? 'Forest' : 'Plains'));
   if (s.owner === 'greenskins') return nearCoast ? 'Coast' : (rand() < 0.55 ? 'Desert' : 'Hills');

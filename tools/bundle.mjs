@@ -1,11 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mapJson = fs.readFileSync(path.join(root, 'data/india_map.json'), 'utf8');
 const mapMeta = JSON.parse(mapJson);
 const css = fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8');
+
+// Bundle minimal Three.js locally as an inline IIFE exposing window.THREE (100% offline file://!)
+const threeBuild = esbuild.buildSync({
+  entryPoints: [path.join(root, 'src/ui/three_entry.js')],
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  globalName: 'THREE',
+  target: ['es2020'],
+  write: false,
+});
+const threeJs = threeBuild.outputFiles[0].text;
 
 const files = [
   'src/engine/constants.js',
@@ -37,14 +50,17 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
-<title>Mandala 1100 — Sovereign Edition (1100 CE Grand Strategy)</title>
-<meta name="description" content="Turn-based medieval 4X grand strategy game set in 1100-1200 CE across ${mapMeta.provinces.length.toLocaleString()} provinces and ${mapMeta.kingdoms.length} historical &amp; mythic polities including Warhammer Old World, Middle-earth, Westeros, Atlantis, Mu Empire, El Dorado, Shambhala, Agartha, Latveria, Graustark, Luggnagg, and Madripoor on a Natural Earth projection centered on 0°."/>
+<title>Mandala 1100 — Sovereign Edition (1100 CE Grand Strategy · WebGL2)</title>
+<meta name="description" content="Turn-based medieval 4X grand strategy game set in 1100-1200 CE across ${mapMeta.provinces.length.toLocaleString()} provinces and ${mapMeta.kingdoms.length} historical &amp; mythic polities rendered on a Three.js WebGL2 GPU shader map."/>
 <style>
 ${css}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<script>
+${threeJs}
+</script>
 <script>
 (() => {
 const INDIA_MAP_DATA = ${mapJson};
@@ -63,4 +79,4 @@ const outFile = path.join(outDir, 'mandala_1100.html');
 const indexFile = path.join(outDir, 'index.html');
 fs.writeFileSync(outFile, html);
 fs.writeFileSync(indexFile, html);
-console.log(`Bundled ${outFile} + index.html (${(html.length / 1024).toFixed(1)} KB, ${mapMeta.provinces.length} provinces, ${mapMeta.kingdoms.length} kingdoms)`);
+console.log(`Bundled ${outFile} + index.html (${(html.length / 1024).toFixed(1)} KB, Three.js ${(threeJs.length / 1024).toFixed(1)} KB, ${mapMeta.provinces.length} provinces, ${mapMeta.kingdoms.length} kingdoms)`);
