@@ -2,12 +2,12 @@
 // MANDALA 1100 — Total War-Style Turn-Based Tactical Battle & Auto-Resolve
 // ---------------------------------------------------------------------------
 import { TERRAIN_INFO, UNIT_ORDER, UNIT_TYPES } from './constants.js';
-import { clamp, getKingdomBonuses, totalSoldiers } from './state.js';
+import { clamp, getKingdomBonuses, recomputeWarScore, totalSoldiers } from './state.js';
 
 export const GRID_W = 9;
 export const GRID_H = 6;
 
-// Build up to 7 crisp tactical regiments from an army's unit pool
+// Build up to 8 crisp tactical regiments from an army's unit pool
 export function buildRegimentsFromUnits(units, side, ownerId, bonuses, general) {
   const regs = [];
   const entries = UNIT_ORDER.map(type => ({ type, count: units[type] || 0 })).filter(e => e.count > 0);
@@ -24,19 +24,25 @@ export function buildRegimentsFromUnits(units, side, ownerId, bonuses, general) 
       raw.push({ type: e.type, soldiers: amt, maxSoldiers: u.size });
     }
   }
-  // Merge excess regiments past 8 per side (keeping armies snappy & tactical!)
+  // Merge excess regiments past 8 ONLY within the same unit type so elite Elephants/Lancers are never overwritten!
   while (raw.length > 8) {
-    raw.sort((a, b) => a.soldiers - b.soldiers);
-    const sameIdx = raw.findIndex((r, idx) => idx > 0 && r.type === raw[0].type);
-    if (sameIdx > 0) {
-      raw[sameIdx].soldiers += raw[0].soldiers;
-      raw[sameIdx].maxSoldiers = Math.max(raw[sameIdx].maxSoldiers, raw[sameIdx].soldiers);
-      raw.splice(0, 1);
-    } else {
-      raw[1].soldiers += raw[0].soldiers;
-      raw[1].maxSoldiers = Math.max(raw[1].maxSoldiers, raw[1].soldiers);
-      raw.splice(0, 1);
+    const byType = {};
+    for (let i = 0; i < raw.length; i++) {
+      (byType[raw[i].type] ||= []).push(i);
     }
+    let bestPair = null;
+    let bestSum = Infinity;
+    for (const idxs of Object.values(byType)) {
+      if (idxs.length < 2) continue;
+      idxs.sort((a, b) => raw[a].soldiers - raw[b].soldiers);
+      const sum = raw[idxs[0]].soldiers + raw[idxs[1]].soldiers;
+      if (sum < bestSum) { bestSum = sum; bestPair = [idxs[0], idxs[1]]; }
+    }
+    if (!bestPair) break;
+    const [iSmall, iNext] = bestPair;
+    raw[iNext].soldiers += raw[iSmall].soldiers;
+    raw[iNext].maxSoldiers = Math.max(raw[iNext].maxSoldiers, raw[iNext].soldiers);
+    raw.splice(iSmall, 1);
   }
 
   let nextId = side === 'atk' ? 1 : 101;
@@ -44,26 +50,39 @@ export function buildRegimentsFromUnits(units, side, ownerId, bonuses, general) 
   const orderRank = { spear: 1, sword: 2, elephant: 3, hcab: 4, lcab: 5, archer: 6 };
   raw.sort((a, b) => orderRank[a.type] - orderRank[b.type]);
 
+  const genMorale = general ? general.command * 3 : 0;
+  const tacticsMult = 1 + ((general?.tactics || 0) * 0.035);
+  const trait = general?.trait || '';
+
   for (const r of raw) {
     const u = UNIT_TYPES[r.type];
-    const ratio = clamp(r.soldiers / Math.max(1, u.size), 0.3, 2.2);
-    const maxHp = Math.round(u.hp * ratio * (r.type === 'elephant' ? bonuses.eleHp : 1));
-    const genMorale = general ? general.command * 3 : 0;
+    const ratio = clamp(r.soldiers / Math.max(1, u.size), 0.25, 12.0);
+    const powerScale = clamp(Math.pow(ratio, 0.45), 0.55, 2.8);
+    const eleTraitHp = (trait === 'Elephant Lord' && r.type === 'elephant') ? 1.15 : 1;
+    const eleTraitAtk = (trait === 'Elephant Lord' && r.type === 'elephant') ? 1.22 : 1;
+    const maxHp = Math.round(u.hp * ratio * (r.type === 'elephant' ? bonuses.eleHp : 1) * eleTraitHp);
+    const ironWallDef = trait === 'Iron Wall' ? 3 : 0;
+    const ironWallMor = trait === 'Iron Wall' ? 6 : 0;
+    const chargeTrait = trait === 'Bold Charger' ? 1.25 : 1;
+    const cavMult = (r.type === 'lcab' || r.type === 'hcab') ? bonuses.cavAtk : 1;
+    const archerMult = r.type === 'archer' ? bonuses.archerAtk : 1;
+    const regMorale = clamp(u.morale + bonuses.moraleBonus + genMorale + ironWallMor, 35, 120);
     regs.push({
       id: nextId++,
       side,
       owner: ownerId,
       type: r.type,
       name: u.short,
+      trait,
       soldiers: r.soldiers,
       origSoldiers: r.soldiers,
       hp: maxHp,
       maxHp,
-      morale: clamp(u.morale + bonuses.moraleBonus + genMorale, 35, 115),
-      maxMorale: clamp(u.morale + bonuses.moraleBonus + genMorale, 35, 115),
-      atk: Math.round(u.atk * (1 + bonuses.atk) * (r.type === 'archer' ? bonuses.archerAtk : 1) * ((r.type === 'lcab' || r.type === 'hcab') ? bonuses.cavAtk : 1)),
-      def: u.def,
-      charge: Math.round(u.charge * ((r.type === 'lcab' || r.type === 'hcab') ? bonuses.cavAtk : 1)),
+      morale: regMorale,
+      maxMorale: regMorale,
+      atk: Math.round(u.atk * powerScale * tacticsMult * (1 + bonuses.atk) * archerMult * cavMult * eleTraitAtk),
+      def: u.def + ironWallDef,
+      charge: Math.round(u.charge * powerScale * cavMult * chargeTrait),
       range: u.range,
       move: u.move,
       x: 0,
@@ -141,9 +160,12 @@ export function createTacticalBattle(state, atkArmy, defArmy, province) {
   const atkRegs = buildRegimentsFromUnits(atkArmy.units, 'atk', atkArmy.owner, atkB, atkArmy.general);
   const defRegs = buildRegimentsFromUnits(defArmy.units, 'def', defArmy.owner, defB, defArmy.general);
 
-  // Give defender slight terrain boost if defending home forts
+    // Give defender slight terrain boost if defending home forts or fortified stance
   if (province.fort > 0 && province.controller === defArmy.owner) {
     for (const r of defRegs) r.def += province.fort;
+  }
+  if (defArmy.stance === 'fortify') {
+    for (const r of defRegs) { r.def += 3; r.morale = Math.min(r.maxMorale, r.morale + 6); }
   }
 
   return {
@@ -160,14 +182,17 @@ export function createTacticalBattle(state, atkArmy, defArmy, province) {
     playerSide: atkArmy.owner === state.playerId ? 'atk' : 'def',
     provId: province.id,
     provName: province.name,
+    fort: province.fort || 0,
     field,
     regs: [...atkRegs, ...defRegs],
     turn: 1,
     phase: 'player', // 'player' | 'enemy' | 'done'
     selectedId: null,
-    log: [`Battle joined at ${province.name} (${province.terrain}${province.river ? ', River Crossing' : ''})!`],
-    effects: [], // animated arrows, clashes, floating numbers
-    result: null, // { winner: 'atk'|'def', atkLoss, defLoss, atkRemaining, defRemaining }
+    lastMove: null, // undo snapshot before attacking
+    shake: 0,
+    log: [`Battle joined at ${province.name} (${province.terrain}${province.river ? ', River Crossing' : ''}${defArmy.stance === 'fortify' ? ', Entrenched!' : ''})!`],
+    effects: [], // animated arrows, clashes, floating numbers, dust
+    result: null, // { winner: 'atk'|'def', atkLoss, defLoss, atkRemaining, defRemaining, wsSwing }
   };
 }
 
@@ -217,12 +242,46 @@ export function getAttackTargets(battle, reg) {
   return targets;
 }
 
+export function computeStrikeForecast(battle, att, def, isRanged = false) {
+  if (!att || !def || att.dead || def.dead) return null;
+  const uA = UNIT_TYPES[att.type];
+  const aTileKind = battle.field.tiles[att.y][att.x];
+  const dTileKind = battle.field.tiles[def.y][def.x];
+  const aTile = tileMod(aTileKind);
+  const dTile = tileMod(dTileKind);
+  const aHillBonus = (att.trait === 'Hill Fighter' && (aTileKind === 'hill' || aTileKind === 'forest')) ? 3 : 0;
+  const dHillBonus = (def.trait === 'Hill Fighter' && (dTileKind === 'hill' || dTileKind === 'forest')) ? 3 : 0;
+  let counter = (uA.vs && uA.vs[def.type]) ? uA.vs[def.type] : 1.0;
+  let flank = false;
+  const adjFriends = battle.regs.filter(r => !r.dead && !r.routing && r.side === att.side && r.id !== att.id && (Math.abs(r.x - def.x) + Math.abs(r.y - def.y) === 1)).length;
+  if (!isRanged && (adjFriends > 0 || (att.side === 'atk' && att.x > def.x) || (att.side === 'def' && att.x < def.x))) {
+    flank = true;
+    counter *= 1.25;
+  }
+  let terrainFactor = 1.0;
+  if ((att.type === 'lcab' || att.type === 'hcab') && aTile.cavPen) terrainFactor *= aTile.cavPen;
+  if (isRanged && dTile.rangedDef) terrainFactor *= dTile.rangedDef;
+  const strength = 0.45 + 0.55 * (att.hp / att.maxHp);
+  const atkVal = (att.atk + (!isRanged && !att.charged ? att.charge * 0.45 : 0) + (aTile.atk || 0) + aHillBonus) * strength * counter * terrainFactor;
+  const defVal = (def.def + (def.braced ? 5 : 0) + (dTile.def || 0) + dHillBonus) * (def.routing ? 0.55 : 1);
+  const base = atkVal * 2.35 - defVal * 0.72;
+  const scale = isRanged ? 0.78 : 1;
+  const minDmg = Math.max(6, Math.round(base * 0.88 * scale));
+  const maxDmg = Math.max(8, Math.round(base * 1.12 * scale));
+  const advantage = counter >= 1.25 ? 'strong' : (counter <= 0.88 ? 'weak' : 'even');
+  return { minDmg, maxDmg, counter, flank, isRanged, aHill: aHillBonus > 0, dHill: dHillBonus > 0, advantage, chargeBonus: !isRanged && !att.charged };
+}
+
 export function resolveStrike(battle, att, def, isRanged = false) {
   if (att.dead || def.dead) return null;
   const uA = UNIT_TYPES[att.type];
   const uD = UNIT_TYPES[def.type];
-  const aTile = tileMod(battle.field.tiles[att.y][att.x]);
-  const dTile = tileMod(battle.field.tiles[def.y][def.x]);
+  const aTileKind = battle.field.tiles[att.y][att.x];
+  const dTileKind = battle.field.tiles[def.y][def.x];
+  const aTile = tileMod(aTileKind);
+  const dTile = tileMod(dTileKind);
+  const aHillBonus = (att.trait === 'Hill Fighter' && (aTileKind === 'hill' || aTileKind === 'forest')) ? 3 : 0;
+  const dHillBonus = (def.trait === 'Hill Fighter' && (dTileKind === 'hill' || dTileKind === 'forest')) ? 3 : 0;
 
   // Rock-paper-scissors counter multiplier!
   let counter = (uA.vs && uA.vs[def.type]) ? uA.vs[def.type] : 1.0;
@@ -240,8 +299,8 @@ export function resolveStrike(battle, att, def, isRanged = false) {
   if (isRanged && dTile.rangedDef) terrainFactor *= dTile.rangedDef;
 
   const strength = 0.45 + 0.55 * (att.hp / att.maxHp);
-  const atkVal = (att.atk + (!isRanged && !att.charged ? att.charge * 0.45 : 0) + (aTile.atk || 0)) * strength * counter * terrainFactor;
-  const defVal = (def.def + (def.braced ? 5 : 0) + (dTile.def || 0)) * (def.routing ? 0.55 : 1);
+  const atkVal = (att.atk + (!isRanged && !att.charged ? att.charge * 0.45 : 0) + (aTile.atk || 0) + aHillBonus) * strength * counter * terrainFactor;
+  const defVal = (def.def + (def.braced ? 5 : 0) + (dTile.def || 0) + dHillBonus) * (def.routing ? 0.55 : 1);
 
   let dmg = Math.max(8, Math.round((atkVal * 2.35 - defVal * 0.72) * (0.88 + Math.random() * 0.24)));
   if (isRanged) {
@@ -254,7 +313,8 @@ export function resolveStrike(battle, att, def, isRanged = false) {
   def.hp = Math.max(0, def.hp - dmg);
   def.soldiers = Math.max(0, Math.round(def.origSoldiers * (def.hp / def.maxHp)));
 
-  let moraleDrop = dmg * 0.34 + (flank ? 14 : 0) + (uA.fear || 0) + (counter > 1.2 ? 7 : 0);
+  const hpPctLost = dmg / Math.max(1, def.maxHp);
+  let moraleDrop = hpPctLost * 48 + (flank ? 14 : 0) + (uA.fear || 0) + (counter > 1.2 ? 7 : 0);
   if (def.braced) moraleDrop *= 0.65;
   def.morale = Math.max(0, def.morale - Math.round(moraleDrop));
 
@@ -287,6 +347,8 @@ export function resolveStrike(battle, att, def, isRanged = false) {
     att.morale = Math.max(10, att.morale - Math.round(retDmg * 0.16));
   }
 
+  att.dmgDealt = (att.dmgDealt || 0) + dmg;
+  if (retDmg > 0) def.dmgDealt = (def.dmgDealt || 0) + retDmg;
   battle.log.unshift(`${att.name} ${isRanged ? 'volleys' : 'strikes'} ${def.name} for ${dmg} dmg${retDmg ? ` (${retDmg} counter)` : ''}${tag ? ' — ' + tag : ''}`);
   if (battle.log.length > 6) battle.log.pop();
 
@@ -294,7 +356,12 @@ export function resolveStrike(battle, att, def, isRanged = false) {
     kind: isRanged ? 'arrow' : 'clash',
     x1: att.x, y1: att.y, x2: def.x, y2: def.y,
     dmg, tag, t: 0,
+    heavy: att.type === 'elephant' || (!isRanged && !att.charged && (att.type === 'hcab' || att.type === 'lcab')) || tag === 'SHATTERED!',
   });
+  if (att.type === 'elephant' || tag === 'SHATTERED!') {
+    battle.shake = Math.max(battle.shake || 0, tag === 'SHATTERED!' ? 10 : 6);
+  }
+  battle.lastMove = null;
 
   att.acted = true;
   att.moved = true;
@@ -325,7 +392,9 @@ function finalizeBattleCounts(battle, winner) {
   const defUnits = { spear: 0, sword: 0, archer: 0, lcab: 0, hcab: 0, elephant: 0 };
   let atkStart = 0, defStart = 0, atkEnd = 0, defEnd = 0;
 
+  let mvp = null;
   for (const r of battle.regs) {
+    if ((r.dmgDealt || 0) > (mvp?.dmgDealt || 0)) mvp = r;
     // Routing units lose extra stragglers during pursuit
     const surviving = r.dead ? 0 : (r.routing ? Math.round(r.soldiers * 0.65) : r.soldiers);
     if (r.side === 'atk') {
@@ -345,6 +414,7 @@ function finalizeBattleCounts(battle, winner) {
     atkRemaining: atkUnits,
     defRemaining: defUnits,
     atkStart, defStart,
+    mvp: mvp ? { name: mvp.name, side: mvp.side, dmgDealt: mvp.dmgDealt || 0, type: mvp.type } : null,
   };
 }
 
@@ -403,7 +473,11 @@ export function runEnemyTacticalTurn(battle) {
       r.acted = false;
       r.moved = false;
       if (r.side === battle.playerSide) r.braced = false;
-      if (!r.dead && !r.routing) r.morale = Math.min(r.maxMorale, r.morale + 2);
+      if (!r.dead && !r.routing) {
+        const sideGen = r.side === 'atk' ? battle.atkGeneral : battle.defGeneral;
+        const rally = (sideGen && sideGen.command >= 5) ? 4 : 0;
+        r.morale = Math.min(r.maxMorale, r.morale + 2 + rally);
+      }
       // Routing units flee off-edge
       if (!r.dead && r.routing) {
         const dir = r.side === 'atk' ? -1 : 1;
@@ -444,6 +518,85 @@ export function quickResolveRemaining(battle) {
   return battle.result;
 }
 
+// Deterministic Pre-Battle Power Prediction (shown on Pre-Battle modal odds bar!)
+export function estimateBattleOdds(state, atkArmy, defArmy, province) {
+  const atkB = getKingdomBonuses(state.kingdoms[atkArmy.owner]);
+  const defB = getKingdomBonuses(state.kingdoms[defArmy.owner]);
+  const tInfo = TERRAIN_INFO[province.terrain] || TERRAIN_INFO.Plains;
+  const calc = (army, bonuses, isDef) => {
+    const trait = army.general?.trait || '';
+    let sc = 0;
+    for (const id of UNIT_ORDER) {
+      const cnt = army.units[id] || 0;
+      if (cnt <= 0) continue;
+      const u = UNIT_TYPES[id];
+      let val = (u.atk * 1.1 + u.def * 0.95 + u.charge * 0.5 * (trait === 'Bold Charger' ? 1.25 : 1)) * (1 + bonuses.atk);
+      if (id === 'archer') val *= bonuses.archerAtk;
+      if (id === 'lcab' || id === 'hcab') val *= bonuses.cavAtk;
+      if (id === 'elephant') val *= bonuses.eleHp * (trait === 'Elephant Lord' ? 1.32 : 1.15);
+      if (trait === 'Iron Wall') val *= 1.08;
+      sc += (cnt / u.size) * val;
+    }
+    sc *= 1 + (army.general?.command || 2) * 0.055 + (army.general?.tactics || 1) * 0.04;
+    sc *= 1 + (((army.morale || 80) + (bonuses.moraleBonus || 0)) / 100 - 0.5) * 0.16;
+    if (isDef) sc *= (army.stance === 'fortify' ? 1.18 : 1) * (1 + tInfo.def * 0.07 + (province.river ? 0.06 : 0) + (province.fort * 0.05));
+    return Math.max(1, sc);
+  };
+  const a = calc(atkArmy, atkB, false), d = calc(defArmy, defB, true);
+  const atkPct = Math.round((a / (a + d)) * 100);
+  const label = atkPct >= 70 ? 'Decisive Advantage' : (atkPct >= 56 ? 'Favorable Odds' : (atkPct >= 44 ? 'Evenly Matched' : (atkPct >= 30 ? 'Uphill Clash' : 'Perilous Assault')));
+  return { atkPct, defPct: 100 - atkPct, label };
+}
+
+export function applyFormation(battle, preset = 'balanced') {
+  if (!battle || battle.turn > 1 || battle.phase !== 'player') return false;
+  const side = battle.playerSide;
+  const mine = battle.regs.filter(r => r.side === side && !r.dead && !r.acted && !r.moved);
+  if (!mine.length) return false;
+  const frontX = side === 'atk' ? 1 : GRID_W - 2;
+  const backX = side === 'atk' ? 0 : GRID_W - 1;
+  const fwdX = side === 'atk' ? 2 : GRID_W - 3;
+  const used = new Set(battle.regs.filter(r => !r.dead && r.side !== side).map(r => `${r.x},${r.y}`));
+  const place = (r, tx, ty) => {
+    const tries = [[tx, ty], [frontX, ty], [backX, ty], [tx, 2], [tx, 3], [tx, 1], [tx, 4], [frontX, 0], [frontX, 5]];
+    for (const [cx, cy] of tries) {
+      const key = `${cx},${cy}`;
+      if (cx >= 0 && cx < GRID_W && cy >= 0 && cy < GRID_H && !used.has(key)) {
+        r.x = cx; r.y = cy; used.add(key); return;
+      }
+    }
+  };
+  if (preset === 'flanks') {
+    const flankRows = [0, 5, 1, 4];
+    const centerRows = [2, 3, 1, 4];
+    let fi = 0, ci = 0, bi = 0;
+    for (const r of mine) {
+      if (r.type === 'lcab' || r.type === 'hcab') place(r, fwdX, flankRows[fi++ % flankRows.length]);
+      else if (r.type === 'archer') place(r, backX, centerRows[bi++ % centerRows.length]);
+      else place(r, frontX, centerRows[ci++ % centerRows.length]);
+    }
+  } else if (preset === 'shield') {
+    const rows = [2, 3, 1, 4, 0, 5];
+    let si = 0, ai = 0;
+    for (const r of mine) {
+      if (r.type === 'spear' || r.type === 'sword' || r.type === 'elephant') {
+        place(r, fwdX, rows[si++ % rows.length]);
+        if (r.type === 'spear') r.braced = true;
+      } else place(r, backX, rows[ai++ % rows.length]);
+    }
+  } else {
+    const rows = [2, 3, 1, 4, 0, 5];
+    let fi = 0, bi = 0;
+    for (const r of mine) {
+      r.braced = false;
+      if (r.type === 'archer') place(r, backX, rows[bi++ % rows.length]);
+      else place(r, frontX, rows[fi++ % rows.length]);
+    }
+  }
+  battle.log.unshift(`Deployed in ${preset === 'flanks' ? 'Cavalry Flanks' : (preset === 'shield' ? 'Shield Line' : 'Balanced')} formation.`);
+  return true;
+}
+
 // Fast campaign Auto-Resolve (respects terrain, fort, river, general, composition!)
 export function autoResolveBattle(state, atkArmy, defArmy, province) {
   const atkK = state.kingdoms[atkArmy.owner];
@@ -452,33 +605,55 @@ export function autoResolveBattle(state, atkArmy, defArmy, province) {
   const defB = getKingdomBonuses(defK);
   const tInfo = TERRAIN_INFO[province.terrain] || TERRAIN_INFO.Plains;
 
-  const evalArmy = (army, bonuses, isDef) => {
+  const evalArmy = (army, foeArmy, bonuses, isDef) => {
+    const trait = army.general?.trait || '';
+    const foeCavShare = totalSoldiers(foeArmy.units) > 0
+      ? ((foeArmy.units.lcab || 0) + (foeArmy.units.hcab || 0)) / totalSoldiers(foeArmy.units)
+      : 0;
+    const foeArchShare = totalSoldiers(foeArmy.units) > 0
+      ? (foeArmy.units.archer || 0) / totalSoldiers(foeArmy.units)
+      : 0;
+    const foeEle = (foeArmy.units.elephant || 0) > 0;
     let score = 0;
     for (const id of UNIT_ORDER) {
       const cnt = army.units[id] || 0;
       if (cnt <= 0) continue;
       const u = UNIT_TYPES[id];
       const regs = cnt / u.size;
-      let val = (u.atk * 1.1 + u.def * 0.95 + u.charge * 0.5) * (1 + bonuses.atk);
-      if (id === 'archer') val *= bonuses.archerAtk;
-      if (id === 'lcab' || id === 'hcab') val *= bonuses.cavAtk;
-      if (id === 'elephant') val *= bonuses.eleHp * 1.15;
+      const chargeMult = trait === 'Bold Charger' ? 1.25 : 1;
+      let val = (u.atk * 1.1 + u.def * 0.95 + u.charge * 0.5 * chargeMult) * (1 + bonuses.atk);
+      if (id === 'archer') {
+        val *= bonuses.archerAtk * (foeEle ? 1.18 : 1);
+      } else if (id === 'spear') {
+        val *= 1 + foeCavShare * 0.25;
+      } else if (id === 'lcab' || id === 'hcab') {
+        val *= bonuses.cavAtk * (1 + foeArchShare * 0.22);
+      } else if (id === 'elephant') {
+        val *= bonuses.eleHp * (trait === 'Elephant Lord' ? 1.32 : 1.15);
+      }
+      if (trait === 'Iron Wall') val *= 1.08;
       score += regs * val;
     }
-    score *= 1 + (army.general?.command || 2) * 0.06 + (army.morale / 100 - 0.5) * 0.2;
-    if (isDef) {
-      score *= 1 + tInfo.def * 0.09 + (province.river ? 0.08 : 0) + (province.fort * 0.06);
+    const genMult = 1 + (army.general?.command || 2) * 0.055 + (army.general?.tactics || 1) * 0.04;
+    const moraleMult = 1 + (((army.morale || 80) + (bonuses.moraleBonus || 0)) / 100 - 0.5) * 0.16;
+    score *= genMult * moraleMult;
+    if (trait === 'Hill Fighter' && (province.terrain === 'Hills' || province.terrain === 'Mountains' || province.terrain === 'Forest' || province.terrain === 'Jungle')) {
+      score *= 1.14;
     }
-    return Math.max(1, score * (0.9 + Math.random() * 0.2));
+    if (isDef) {
+      const stanceMult = army.stance === 'fortify' ? 1.18 : 1.0;
+      score *= stanceMult * (1 + tInfo.def * 0.07 + (province.river ? 0.06 : 0) + (province.fort * 0.05));
+    }
+    return Math.max(1, score * (0.93 + Math.random() * 0.14));
   };
 
-  const aScore = evalArmy(atkArmy, atkB, false);
-  const dScore = evalArmy(defArmy, defB, true);
+  const aScore = evalArmy(atkArmy, defArmy, atkB, false);
+  const dScore = evalArmy(defArmy, atkArmy, defB, true);
   const winner = aScore >= dScore ? 'atk' : 'def';
   const ratio = Math.min(aScore, dScore) / Math.max(aScore, dScore);
 
-  const atkLossFrac = winner === 'atk' ? clamp(0.14 + ratio * 0.26, 0.1, 0.45) : clamp(0.45 + (1 - ratio) * 0.35, 0.42, 0.88);
-  const defLossFrac = winner === 'def' ? clamp(0.14 + ratio * 0.26, 0.1, 0.45) : clamp(0.48 + (1 - ratio) * 0.36, 0.45, 0.92);
+  const atkLossFrac = winner === 'atk' ? clamp(0.03 + ratio * 0.25, 0.03, 0.40) : clamp(0.45 + (1 - ratio) * 0.45, 0.42, 0.94);
+  const defLossFrac = winner === 'def' ? clamp(0.03 + ratio * 0.25, 0.03, 0.40) : clamp(0.45 + (1 - ratio) * 0.45, 0.42, 0.94);
 
   const atkRem = {};
   const defRem = {};
@@ -505,6 +680,9 @@ export function autoResolveBattle(state, atkArmy, defArmy, province) {
 export function applyBattleResult(state, atkArmy, defArmy, province, result) {
   const atkK = state.kingdoms[atkArmy.owner];
   const defK = state.kingdoms[defArmy.owner];
+  // Preserve pre-battle regiment strength so friendly reinforcement recovers casualties
+  if (!atkArmy.peakUnits) atkArmy.peakUnits = { ...atkArmy.units };
+  if (!defArmy.peakUnits) defArmy.peakUnits = { ...defArmy.units };
   atkArmy.units = result.atkRemaining;
   defArmy.units = result.defRemaining;
 
@@ -536,9 +714,27 @@ export function applyBattleResult(state, atkArmy, defArmy, province, result) {
     state.armies = state.armies.filter(a => a.id !== winArmy.id);
   }
 
-  // Prestige & War Score!
-  if (winK) winK.prestige = clamp(winK.prestige + 4, 0, 100);
-  if (loseK) loseK.prestige = clamp(loseK.prestige - 3, 0, 100);
+  // Prestige, General XP Promotion, War Exhaustion & War Score!
+  if (winK) {
+    winK.prestige = clamp(winK.prestige + 4, 0, 100);
+    winK.warExhaustion = clamp((winK.warExhaustion || 0) + 0.25, 0, 20);
+  }
+  if (loseK) {
+    loseK.prestige = clamp(loseK.prestige - 3, 0, 100);
+    loseK.warExhaustion = clamp((loseK.warExhaustion || 0) + 1.2, 0, 20);
+  }
+  if (winArmy.general && winArmy.owner !== 'rebels') {
+    winArmy.general.wins = (winArmy.general.wins || 0) + 1;
+    if (winArmy.general.wins % 2 === 0 && winArmy.general.wins <= 6) {
+      if (winArmy.general.command < 6 && (winArmy.general.wins === 2 || winArmy.general.tactics >= 6)) {
+        winArmy.general.command++;
+        result.genPromoted = `${winArmy.general.name} promoted (+1 Command → ${winArmy.general.command})!`;
+      } else if (winArmy.general.tactics < 6) {
+        winArmy.general.tactics++;
+        result.genPromoted = `${winArmy.general.name} promoted (+1 Tactics → ${winArmy.general.tactics})!`;
+      }
+    }
+  }
 
   const war = state.wars.find(w =>
     (w.attackers.includes(atkArmy.owner) && w.defenders.includes(defArmy.owner)) ||
@@ -546,10 +742,19 @@ export function applyBattleResult(state, atkArmy, defArmy, province, result) {
   );
   if (war) {
     war.battles++;
-    const swing = 9;
+    const totalEngaged = (result.atkStart || 0) + (result.defStart || 0);
+    const sizeSwing = clamp(3 + totalEngaged / 1600, 4, 16);
+    const winLoss = result.winner === 'atk' ? (result.atkLoss || 0) : (result.defLoss || 0);
+    const loseLoss = result.winner === 'atk' ? (result.defLoss || 0) : (result.atkLoss || 0);
+    const decisive = winLoss > 0 ? clamp(loseLoss / Math.max(100, winLoss), 0.8, 1.5) : 1.5;
+    const baseSwing = clamp(sizeSwing * (0.75 + decisive * 0.25), 4, 18);
+    const winMult = getKingdomBonuses(winK).warScoreMult;
+    const swing = Math.round(baseSwing * winMult);
     const atkWon = result.winner === 'atk';
     const winnerIsWarAtk = war.attackers.includes(atkWon ? atkArmy.owner : defArmy.owner);
-    war.score = clamp(war.score + (winnerIsWarAtk ? swing : -swing), -100, 100);
+    war.battleScore = Math.round(clamp((war.battleScore ?? 0) + (winnerIsWarAtk ? swing : -swing), -40, 40));
+    recomputeWarScore(state, war);
+    result.wsSwing = winnerIsWarAtk ? swing : -swing;
   }
 
   if (winArmy.owner === state.playerId) state.stats.battlesWon++;

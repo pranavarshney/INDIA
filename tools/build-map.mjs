@@ -5,11 +5,50 @@ import {
   EUR_KINGDOMS, EUR_REGIONS, EUR_ANCHORS, EUR_EXTRA_NAMES,
   EUR_MAJOR_FORTS, classifyEurTerrain,
 } from './europe_v17.mjs';
+import {
+  SEASIA_MAINLAND_LL, KOREA_MAINLAND_LL, V18_ISLANDS_LL, V18_RIVERS_LL,
+  V18_KINGDOMS, V18_REGIONS, V18_ANCHORS, V18_EXTRA_NAMES,
+  V18_MAJOR_FORTS, classifyV18Terrain,
+} from './east_asia_oceania_v18.mjs';
+import {
+  AFRICA_COAST_LL, AFRICA_ISLANDS_LL, AFRICA_LAKES_LL, AFRICA_RIVERS_LL,
+  AFRICA_KINGDOMS, AFRICA_REGIONS, AFRICA_ANCHORS, AFRICA_EXTRA_NAMES,
+  AFRICA_MAJOR_FORTS, classifyAfricaTerrain,
+} from './africa_v19.mjs';
+import {
+  AMERICAS_ISLANDS_LL, AMERICAS_LAKES_LL, AMERICAS_RIVERS_LL,
+  AMERICAS_KINGDOMS, AMERICAS_REGIONS, AMERICAS_ANCHORS, AMERICAS_EXTRA_NAMES,
+  AMERICAS_MAJOR_FORTS, classifyAmericasTerrain,
+} from './americas_v20.mjs';
+import {
+  SIBERIA_EAST_LL, V21_ISLANDS_LL, V21_RIVERS_LL,
+  V21_KINGDOMS, V21_REGIONS, V21_ANCHORS, V21_EXTRA_NAMES,
+  V21_MAJOR_FORTS, classifyV21Terrain,
+} from './missing_corners_v21.mjs';
+import {
+  V22_ISLANDS_LL, V22_RIVERS_LL,
+  V22_KINGDOMS, V22_REGIONS, V22_ANCHORS, V22_EXTRA_NAMES,
+  V22_MAJOR_FORTS, classifyV22Terrain,
+} from './mythic_v22.mjs';
+import {
+  WESTEROS_ISLANDS_LL, WESTEROS_RIVERS_LL,
+  WESTEROS_KINGDOMS, WESTEROS_REGIONS, WESTEROS_ANCHORS, WESTEROS_EXTRA_NAMES,
+  WESTEROS_MAJOR_FORTS, classifyWesterosTerrain,
+} from './westeros_v23.mjs';
+import {
+  MIDDLE_EARTH_ISLANDS_LL, MIDDLE_EARTH_RIVERS_LL,
+  MIDDLE_EARTH_KINGDOMS, MIDDLE_EARTH_REGIONS, MIDDLE_EARTH_ANCHORS, MIDDLE_EARTH_EXTRA_NAMES,
+  MIDDLE_EARTH_MAJOR_FORTS, classifyMiddleEarthTerrain,
+} from './middle_earth_v24.mjs';
+import {
+  WARHAMMER_ISLANDS_LL, WARHAMMER_RIVERS_LL,
+  WARHAMMER_KINGDOMS, WARHAMMER_REGIONS, WARHAMMER_ANCHORS, WARHAMMER_EXTRA_NAMES,
+  WARHAMMER_MAJOR_FORTS, classifyWarhammerTerrain,
+} from './warhammer_v26.mjs';
 
 // ---------------------------------------------------------------------------
 // 1. GLOBAL PROJECTION: Natural Earth (Šavrič et al. 2011), centered on lon0 = 0°
-//    Expandable to Japan, Russia, Africa & Americas without re-baking!
-//    Active v1.7 viewport: Lon -11.0..123.5, Lat 5.5..64.0 -> 3000 x ~1486
+//    FULL 359° GLOBE 1100 CE + MYTHIC REALMS (v2.2): Lon -179.5..179.5, Lat -56.5..65.5 -> 5400 x ~2095
 // ---------------------------------------------------------------------------
 const NE_A0 = 0.870700, NE_A1 = -0.131979, NE_A2 = -0.013791, NE_A3 = 0.003971, NE_A4 = -0.001529;
 const NE_B0 = 1.007226, NE_B1 = 0.015085, NE_B2 = -0.044475, NE_B3 = 0.028874, NE_B4 = -0.005916;
@@ -37,19 +76,19 @@ function neInverse(xr, yr) {
   return [(xr / l) / DEG, phi / DEG];
 }
 
-const LON_MIN = -11.0, LON_MAX = 123.5;
-const LAT_MIN = 5.5, LAT_MAX = 64.0;
+const LON_MIN = -179.5, LON_MAX = 179.5;
+const LAT_MIN = -56.5, LAT_MAX = 65.5;
 const _neCorners = [];
-for (const lo of [LON_MIN, (LON_MIN + LON_MAX) * 0.5, LON_MAX]) {
-  for (const la of [LAT_MIN, (LAT_MIN + LAT_MAX) * 0.5, LAT_MAX]) _neCorners.push(neForward(lo, la));
+for (const lo of [LON_MIN, 0, LON_MAX]) {
+  for (const la of [LAT_MIN, 0, LAT_MAX]) _neCorners.push(neForward(lo, la));
 }
 const NE_X_MIN = Math.min(..._neCorners.map(p => p[0]));
 const NE_X_MAX = Math.max(..._neCorners.map(p => p[0]));
 const NE_Y_MIN = Math.min(..._neCorners.map(p => p[1]));
 const NE_Y_MAX = Math.max(..._neCorners.map(p => p[1]));
-const MAP_W = 3000;
+const MAP_W = 5400;
 const WORLD_SCALE = MAP_W / (NE_X_MAX - NE_X_MIN);
-const MAP_H = Math.round((NE_Y_MAX - NE_Y_MIN) * WORLD_SCALE); // ~1486
+const MAP_H = Math.round((NE_Y_MAX - NE_Y_MIN) * WORLD_SCALE); // ~2095
 
 const GLOBAL_PROJ = {
   name: 'natural-earth',
@@ -110,13 +149,10 @@ const MAINLAND_LL = [
   [97.52, 16.58],
   // Tenasserim Coast (Moulmein -> Ye -> Tavoy -> Mergui -> Kra/Kawthaung)
   [97.62, 15.65], [97.82, 14.78], [98.18, 13.95], [98.48, 12.92], [98.65, 11.95],
-  [98.62, 10.95], [98.58, 10.05], [99.12, 9.95],
-  // Tenasserim eastern flank -> Lanna / Northern Siam (Haripunjaya)
-  [99.45, 11.2], [99.32, 12.6], [99.05, 13.95], [99.65, 14.7], [100.65, 14.9],
-  [101.65, 15.35], [102.35, 16.25], [102.6, 17.55], [102.15, 18.95],
-  // Upper Mekong / Lanna -> Northern Vietnam / Guangxi / Tonkin Gulf
-  [101.55, 19.85], [101.75, 20.95], [102.2, 21.85], [103.5, 21.4], [105.0, 20.9],
-  [106.5, 20.8], [107.6, 21.35], [108.3, 21.55], [109.2, 21.4], [109.75, 20.95],
+  [98.62, 10.95], [98.58, 10.05],
+  // v1.8 Malay Peninsula, Gulf of Thailand, Cambodia, Mekong Delta, Champa & Dai Viet
+  ...SEASIA_MAINLAND_LL,
+  [107.6, 21.35], [108.3, 21.55], [109.2, 21.4], [109.75, 20.95],
   [110.2, 20.25], [110.65, 21.25], [111.7, 21.55], [113.1, 21.95], [113.65, 22.35],
   [114.2, 22.55], [115.4, 22.75], [116.7, 23.35],
   // Fujian -> Zhejiang -> Hangzhou Bay -> Yangtze Delta
@@ -128,9 +164,9 @@ const MAINLAND_LL = [
   [122.65, 37.1], [122.45, 37.5], [121.1, 37.75], [119.8, 37.25], [118.85, 37.6],
   [117.85, 38.45], [117.8, 39.2], [119.1, 39.65], [120.5, 40.35], [121.4, 40.95],
   [122.15, 40.7], [121.5, 39.25], [122.5, 39.55], [123.35, 40.15],
-  // v1.5 Eastern Manchuria -> Amur/Transbaikal -> Siberia -> Urals (~59.5°N)
-  [123.4, 41.8], [123.4, 43.4], [123.25, 45.0], [122.6, 47.4], [120.5, 49.4],
-  [116.5, 51.8], [112.0, 54.0], [107.0, 56.2], [101.0, 57.8], [94.0, 58.8],
+  // v1.8 Korean Peninsula -> v2.1 East Siberia / Yakutia / Kamchatka / Chukotka -> Arctic return
+  ...KOREA_MAINLAND_LL.slice(0, -4),
+  ...SIBERIA_EAST_LL,
   [86.5, 59.3], [79.0, 59.5], [71.5, 59.6], [64.0, 59.6], [56.5, 59.6],
   [49.0, 59.6], [42.0, 59.6], [35.5, 59.6],
   // v1.7 Full Europe Coastline (Karelia -> Scandinavia -> Baltic -> North Sea -> Iberia -> Italy -> Balkans -> Greece -> Bosphorus West -> Romania)
@@ -153,11 +189,10 @@ const MAINLAND_LL = [
   // Mediterranean Egypt (El-Arish -> Damietta -> Rosetta -> Alexandria -> Sallum ~25°E)
   [33.8, 31.12], [32.5, 31.25], [31.85, 31.48], [31.25, 31.55], [30.45, 31.5],
   [29.9, 31.22], [28.9, 31.1], [27.2, 31.35], [25.25, 31.6],
-  // v1.7 Maghreb / Ifriqiya / Morocco rim back to Egypt western border
-  ...MAGHREB_COAST_LL,
-  // Egypt Western & Nubian Border (~25°E south to ~21°N) -> West Red Sea Coast
-  [25.2, 29.0], [25.2, 26.2], [25.25, 22.8], [27.5, 21.8], [31.5, 21.8], [35.0, 21.6],
-  [37.2, 20.8], [36.5, 22.8], [35.3, 24.5], [34.25, 26.2], [32.95, 28.5],
+  // v1.7 Maghreb Mediterranean/Atlantic Coast -> v1.9 Full Sub-Saharan Africa -> West Red Sea back to Egypt [36.5, 22.8]
+  ...MAGHREB_COAST_LL.slice(0, 21),
+  ...AFRICA_COAST_LL,
+  [36.5, 22.8], [35.3, 24.5], [34.25, 26.2], [32.95, 28.5],
   // Gulf of Suez -> Sinai -> Gulf of Aqaba
   [32.55, 29.95], [33.5, 28.5], [34.22, 27.72], [34.55, 28.05], [35.02, 29.55],
   // East Red Sea (Hejaz -> Jeddah -> Yemen -> Bab-el-Mandeb ~12.6°N)
@@ -199,6 +234,8 @@ const INLAND_SEAS_LL = {
     [109.6, 55.2], [109.3, 55.75], [108.4, 54.6], [107.0, 53.4],
     [105.4, 52.5], [103.7, 51.9],
   ],
+  ...AFRICA_LAKES_LL,
+  ...AMERICAS_LAKES_LL,
 };
 
 const LANKA_LL = [
@@ -214,8 +251,9 @@ const CYPRUS_LL = [
 const MAINLAND_POLY = MAINLAND_LL.map(project);
 const LANKA_POLY = LANKA_LL.map(project);
 const CYPRUS_POLY = CYPRUS_LL.map(project);
-const ISLANDS_XY = ISLANDS_LL.map(isl => ({ id: isl.id, key: isl.key, name: isl.name, poly: isl.pts.map(project) }));
-const LAND_POLYS = [MAINLAND_POLY, LANKA_POLY, CYPRUS_POLY, ...ISLANDS_XY.map(i => i.poly)]; // 0..11
+const ALL_ISLANDS_LL = [...ISLANDS_LL, ...V18_ISLANDS_LL, ...AFRICA_ISLANDS_LL, ...AMERICAS_ISLANDS_LL, ...V21_ISLANDS_LL, ...V22_ISLANDS_LL, ...WESTEROS_ISLANDS_LL, ...MIDDLE_EARTH_ISLANDS_LL, ...WARHAMMER_ISLANDS_LL];
+const ISLANDS_XY = ALL_ISLANDS_LL.map(isl => ({ id: isl.id, key: isl.key, name: isl.name, poly: isl.pts.map(project) }));
+const LAND_POLYS = [MAINLAND_POLY, LANKA_POLY, CYPRUS_POLY, ...ISLANDS_XY.map(i => i.poly)]; // 0..66
 const LANDMASS_META = [
   { id: 0, key: 'mainland', poly: MAINLAND_POLY },
   { id: 1, key: 'lanka', poly: LANKA_POLY },
@@ -262,7 +300,7 @@ const RIVERS_LL = {
   // v1.6 Middle East, Caucasus, Mesopotamia, Levant & Egypt Rivers
   Tigris: [[39.8, 38.4], [40.2, 37.9], [42.1, 37.2], [43.13, 36.34], [43.65, 34.6], [44.36, 33.31], [45.9, 32.5], [47.3, 31.5], [47.82, 30.51], [48.45, 30.0]],
   Euphrates: [[39.6, 39.6], [38.5, 38.3], [38.0, 37.1], [38.0, 36.6], [39.0, 35.95], [40.15, 35.33], [41.2, 34.3], [43.1, 33.4], [44.4, 32.45], [45.3, 31.3], [46.5, 31.0], [47.5, 30.9], [47.82, 30.51]],
-  Nile: [[31.2, 21.9], [32.9, 24.09], [32.64, 25.68], [32.75, 26.15], [31.18, 27.18], [30.76, 28.1], [31.23, 30.05], [30.8, 30.9], [30.4, 31.42]],
+  Nile: [[32.53, 15.6], [33.75, 16.94], [33.99, 17.7], [31.8, 19.2], [30.72, 18.22], [31.2, 21.9], [32.9, 24.09], [32.64, 25.68], [32.75, 26.15], [31.18, 27.18], [30.76, 28.1], [31.23, 30.05], [30.8, 30.9], [30.4, 31.42]],
   NileEast: [[31.23, 30.05], [31.45, 30.6], [31.82, 31.42]],
   Orontes: [[36.18, 34.0], [36.7, 34.72], [36.75, 35.13], [36.35, 35.85], [36.16, 36.2], [35.95, 36.05]],
   Kura: [[42.8, 41.2], [44.1, 41.95], [44.8, 41.72], [46.35, 40.7], [47.8, 40.1], [49.0, 39.4]],
@@ -307,6 +345,22 @@ const RIVERS_LL = {
   Onon: [[109.2, 48.9], [111.0, 49.0], [113.5, 49.8], [115.6, 51.0], [118.2, 51.9]],
   // v1.7 Full Europe Rivers
   ...EUR_RIVERS_LL,
+  // v1.8 Korea, Japan, Indochina, Maritime SE Asia, Papua & Australia Rivers
+  ...V18_RIVERS_LL,
+  // v1.9 Sub-Saharan Africa Rivers (Niger, Congo, Zambezi, Orange, Limpopo, Blue/White Nile + bonus)
+  ...AFRICA_RIVERS_LL,
+  // v2.0 Americas Rivers (Mississippi, Missouri, Rio Grande, Amazon, Orinoco, Parana, St. Lawrence + bonus)
+  ...AMERICAS_RIVERS_LL,
+  // v2.1 Siberian Rivers (Lena, Amur, Yenisei, Kolyma)
+  ...V21_RIVERS_LL,
+  // v2.2 Mythic Rivers (Atlantis concentric rings, Mu sacred rivers, El Dorado Parime)
+  ...V22_RIVERS_LL,
+  // v2.3 Westeros Rivers (Trident, Red Fork, Blackwater, Mander, White Knife, Greenblood, Wall)
+  ...WESTEROS_RIVERS_LL,
+  // v2.4 Middle-earth Rivers (Anduin, Brandywine, Running, Isen, Harnen)
+  ...MIDDLE_EARTH_RIVERS_LL,
+  // v2.6 Warhammer Old World Rivers (Reik, Talabec, Stir, Aver, Lynsk, Blood River, Brienne)
+  ...WARHAMMER_RIVERS_LL,
 };
 
 // ---------------------------------------------------------------------------
@@ -395,12 +449,44 @@ export const KINGDOMS = [
   { id: 'armenia', name: 'Armenian Cilicia', ruler: 'Constantine I', title: 'Baron', color: '#b87638', gov: 'Mountain Kingdom', rel: 'Orthodox', cul: 'Armenian', capitalHint: 'Sis', bonus: 'Alpine Forts & Trade', adm: 4, dip: 5, mil: 4, desc: 'Rupenid Armenian lordships nestled in the Taurus mountains above Cilicia and eastern Armenian strongholds around Ani and Lake Van.' },
   // --- v1.7 FULL EUROPE & MAGHREB (14 New Historical 1100 CE Polities) ---
   ...EUR_KINGDOMS,
+  // --- v1.8 KOREA, JAPAN, MARITIME SE ASIA, PAPUA & AUSTRALIA (23 New 1100 CE Polities) ---
+  ...V18_KINGDOMS,
+  // --- v1.9 SUB-SAHARAN AFRICA & MADAGASCAR (20 New 1100 CE Polities) ---
+  ...AFRICA_KINGDOMS,
+  // --- v2.0 THE AMERICAS & NORTH ATLANTIC (23 New 1100 CE Polities) ---
+  ...AMERICAS_KINGDOMS,
+  // --- v2.1 MISSING CORNERS (8 New Polities: Ryukyu, Maldives, Andaman, Socotra, Aotearoa, Tonga, Hawaii, Siberia) ---
+  ...V21_KINGDOMS,
+  // --- v2.2 MYTHIC REALMS & LOST CONTINENTS (13 Polities: Atlantis x5, Mu, El Dorado, Shambhala, Agartha, Latveria, Graustark, Luggnagg, Madripoor) ---
+  ...V22_KINGDOMS,
+  // --- v2.3 WESTEROS & IRON ISLANDS (10 Realms: North, Beyond the Wall, Riverlands, Westerlands, Vale, Crownlands, Reach, Stormlands, Dorne, Iron Islands) ---
+  ...WESTEROS_KINGDOMS,
+  // --- v2.4 MIDDLE-EARTH (9 Realms: Gondor, Rohan, Mordor, Shire & Eriador, Rivendell & Misty, Lothlorien & Mirkwood, Erebor & Dale, Isengard & Dunland, Harad & Umbar) ---
+  ...MIDDLE_EARTH_KINGDOMS,
+  // --- v2.6 WARHAMMER OLD WORLD (8 Realms: Empire, Bretonnia, Sylvania, Kislev, Dwarfs, Greenskins, Estalia & Tilea, Norsca) ---
+  ...WARHAMMER_KINGDOMS,
 ];
 
 // ---------------------------------------------------------------------------
-// 5. HISTORICAL REGIONS + ANCHOR CITIES (3,090 TOTAL: 2,420 + 670 Europe & Maghreb!)
+// 5. HISTORICAL + MYTHIC + WESTEROS + MIDDLE-EARTH + OLD WORLD (6,213 TOTAL!)
 // ---------------------------------------------------------------------------
 const REGIONS = [
+  // v2.6 WARHAMMER OLD WORLD (+908 Provinces!)
+  ...WARHAMMER_REGIONS,
+  // v2.4 MIDDLE-EARTH (+200 Provinces!)
+  ...MIDDLE_EARTH_REGIONS,
+  // v2.3 WESTEROS & IRON ISLANDS (+300 Provinces!)
+  ...WESTEROS_REGIONS,
+  // v2.2 MYTHIC REALMS & LOST CONTINENTS (+389 Provinces!)
+  ...V22_REGIONS,
+  // v2.1 MISSING CORNERS (+46 Provinces!)
+  ...V21_REGIONS,
+  // v2.0 NEW AMERICAS & NORTH ATLANTIC (+480 Provinces!)
+  ...AMERICAS_REGIONS,
+  // v1.9 NEW SUB-SAHARAN AFRICA & MADAGASCAR (+320 Provinces!)
+  ...AFRICA_REGIONS,
+  // v1.8 NEW KOREA, JAPAN, MARITIME SE ASIA, PAPUA & AUSTRALIA (+480 Provinces!)
+  ...V18_REGIONS,
   // v1.7 NEW FULL EUROPE, MEDITERRANEAN ISLANDS & MAGHREB RIM (+670 Provinces!)
   ...EUR_REGIONS,
 
@@ -483,8 +569,8 @@ const REGIONS = [
   { id: 'lanka', name: 'Lanka (Taprobane)', count: 10, box: [79.8, 6.0, 81.8, 9.7], owner: 'lanka', rel: 'Buddhist', cul: 'Sinhalese', trade: 'coromandel', goods: ['Gems', 'Spices', 'Pearls', 'Elephants', 'Ivory'], isLanka: true },
 ];
 
-// Check sum == 2420
-const TARGET_PROVS = 3090;
+// Check sum == 6213
+const TARGET_PROVS = 6213;
 const totalTarget = REGIONS.reduce((s, r) => s + r.count, 0);
 if (totalTarget !== TARGET_PROVS) {
   throw new Error(`Region counts sum to ${totalTarget}, expected ${TARGET_PROVS}`);
@@ -1246,11 +1332,35 @@ const ANCHORS = [
   ['Batumi', 41.64, 41.64, 'caucasus_armenia', 'georgia', false, false, true, 4],
   // --- v1.7 FULL EUROPE, BRITISH ISLES, MED ISLANDS, MAGHREB & MOSCOW ---
   ...EUR_ANCHORS,
+  // --- v1.8 KOREA, JAPAN, DAI VIET, KHMER, CHAMPA, MARITIME SE ASIA, PAPUA & AUSTRALIA ---
+  ...V18_ANCHORS,
+  // --- v1.9 SUB-SAHARAN AFRICA & MADAGASCAR ---
+  ...AFRICA_ANCHORS,
+  // --- v2.0 THE AMERICAS & NORTH ATLANTIC ---
+  ...AMERICAS_ANCHORS,
+  // --- v2.1 MISSING CORNERS ---
+  ...V21_ANCHORS,
+  // --- v2.2 MYTHIC REALMS & LOST CONTINENTS ---
+  ...V22_ANCHORS,
+  // --- v2.3 WESTEROS & IRON ISLANDS ---
+  ...WESTEROS_ANCHORS,
+  // --- v2.4 MIDDLE-EARTH ---
+  ...MIDDLE_EARTH_ANCHORS,
+  // --- v2.6 WARHAMMER OLD WORLD ---
+  ...WARHAMMER_ANCHORS,
 ];
 
-// Regional syllables/names to guarantee 3,090 distinct authentic historical province names!
+// Regional syllables/names to guarantee 6,213 distinct province names!
 const EXTRA_NAMES = {
   ...EUR_EXTRA_NAMES,
+  ...V18_EXTRA_NAMES,
+  ...AFRICA_EXTRA_NAMES,
+  ...AMERICAS_EXTRA_NAMES,
+  ...V21_EXTRA_NAMES,
+  ...V22_EXTRA_NAMES,
+  ...WESTEROS_EXTRA_NAMES,
+  ...MIDDLE_EARTH_EXTRA_NAMES,
+  ...WARHAMMER_EXTRA_NAMES,
   anatolia_rum: ['Prusa', 'Cyzicus', 'Lampsacus', 'Pergamon', 'Phocaea', 'Magnesia', 'Sardis', 'Miletus', 'Halicarnassus', 'Tralles', 'Laodicea', 'Colossae', 'Myra', 'Side', 'Alanya', 'Anamur', 'Seleucia Cil', 'Adana', 'Anazarbus', 'Corycus', 'Lystra', 'Laranda', 'Tyana', 'Aksehir', 'Amorium', 'Kotyaion', 'Pessinus', 'Gordium', 'Aksaray', 'Nigde', 'Nevsehir', 'Malatya West', 'Kastamonu', 'Gangra', 'Amastris', 'Heraclea', 'Claudiopolis', 'Sangarius', 'Paphlagonia', 'Chaldia', 'Kerasous', 'Rize', 'Artvin', 'Zela', 'Comana', 'Neocaesarea', 'Koloneia', 'Divrigi', 'Kemah', 'Erzincan', 'Harput', 'Bayburt', 'Marash', 'Elbistan', 'Adiyaman'],
   levant_syria: ['Latakia', 'Jabala', 'Tartus', 'Tortosa', 'Marqab', 'Krak', 'Byblos', 'Beirut', 'Sidon', 'Haifa', 'Caesarea Pal', 'Arsuf', 'Nablus', 'Ramla', 'Lydda', 'Tiberias', 'Nazareth', 'Safed', 'Beisan', 'Jericho', 'Kerak', 'Montreal', 'Hama', 'Apamea', 'Maarrat', 'Shaizar', 'Palmyra', 'Salamiya', 'Baalbek', 'Banyas', 'Bosra', 'Daraa', 'Jarash', 'Amman', 'Salt Levant', 'Manbij', 'Azaz', 'Marra', 'Qinnasrin', 'Barbalissos', 'Masyaf', 'Harem', 'Artah', 'Zerdana', 'Birejik'],
   mesopotamia_iraq: ['Anbar', 'Hit', 'Haditha', 'Ana', 'Deir Zor', 'Qarqisiya', 'Sinjar', 'Tal Afar', 'Nisibis', 'Mardin', 'Midyat', 'Mayyafariqin', 'Amida', 'Cizre', 'Irbil', 'Kirkuk', 'Shahrizor', 'Hulwan', 'Khanaqin', 'Baquba', 'Diyala', 'Ctesiphon', 'Nahrawan', 'Kut', 'Amara', 'Qurna', 'Abadan', 'Uruk', 'Nasiriya', 'Samawa', 'Diwaniya', 'Fallujah', 'Baqiyya', 'Balad', 'Dujail', 'Al-Ukhaydir', 'Ayn Tamr', 'Ukhaidir', 'Shafatha', 'Tuz Khurmatu', 'Makhmur', 'Zakhov', 'Dohuk', 'Amadiya', 'Zakho', 'Badr', 'Mandali', 'Jalula', 'Qadisiyya', 'Suq Shuyukh'],
@@ -1397,7 +1507,7 @@ function uniqueName(raw, fallbackPool, idx) {
 function isOnLand(pt, landId = 0) {
   const poly = LAND_POLYS[landId] || MAINLAND_POLY;
   if (!pointInPoly(pt, poly)) return false;
-  if (landId === 0) {
+  if (landId === 0 || landId === 35) {
     for (let i = 0; i < INLAND_SEAS_LIST.length; i++) {
       if (pointInPoly(pt, INLAND_SEAS_LIST[i])) return false;
     }
@@ -1572,7 +1682,7 @@ function computeVoronoiCells(pts) {
       if (i === j) continue;
       if (si.landId !== pts[j].landId) continue;
       const d2 = distSq([si.x, si.y], [pts[j].x, pts[j].y]);
-      if (d2 < 480 * 480) neighbors.push({ j, d2 });
+      if (d2 < 560 * 560) neighbors.push({ j, d2 });
     }
     neighbors.sort((u, v) => u.d2 - v.d2);
 
@@ -1601,7 +1711,7 @@ function computeVoronoiCells(pts) {
       const mx = (p1[0] + p2[0]) * 0.5;
       const my = (p1[1] + p2[1]) * 0.5;
       const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
-      if (len < 1.2) continue; // ignore degenerate corner touches
+      if (len < 0.8) continue; // ignore degenerate corner touches
 
       // Find nearest other seed j equidistant to (mx, my)
       let bestJ = -1;
@@ -1645,7 +1755,7 @@ for (let pass = 0; pass < 4; pass++) {
       if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
     }
     let sx = 0, sy = 0, cnt = 0;
-    const step = 6;
+    const step = 5;
     for (let x = minX; x <= maxX; x += step) {
       for (let y = minY; y <= maxY; y += step) {
         if (pointInPoly([x, y], cell) && isOnLand([x, y], s.landId)) {
@@ -1706,6 +1816,18 @@ for (let pass = 0; pass < 3; pass++) {
         if (c > bestC) { bestC = c; bestO = o; }
       }
       if (bestC >= 2) s.owner = bestO;
+    }
+  }
+}
+// Fold any 100%-surrounded non-capital sacred anchor (e.g., Roraima tepui) inside a mythic enclave
+for (let i = 0; i < seeds.length; i++) {
+  const s = seeds[i];
+  if (s.isCapital) continue;
+  const nbs = Array.from(adjSet[i]).filter(j => seeds[j].landId === s.landId);
+  if (nbs.length >= 3 && nbs.every(j => seeds[j].owner === seeds[nbs[0]].owner && seeds[j].owner !== s.owner)) {
+    const encOwner = seeds[nbs[0]].owner;
+    if (['el_dorado', 'shambhala', 'agartha', 'latveria', 'graustark'].includes(encOwner)) {
+      s.owner = encOwner;
     }
   }
 }
@@ -1787,6 +1909,269 @@ const SEA_LANE_DEFS = [
   [byName('Roskilde'), byName('Aarhus'), 'strait'],
   [byName('Ringsted'), byName('Ribe'), 'strait'],
   [byName('Copenhagen'), byName('Malmo'), 'strait'],
+  // v1.8 Korea Strait, Japan, Luzon/Formosa, Malacca, Sunda, Wallacea, Torres & Bass Straits
+  // Korea Strait & Jeju
+  [byName('Busan'), byName('Tsushima'), 'strait'],
+  [byName('Tsushima'), byName('Hakata'), 'strait'],
+  [byName('Mokpo'), byName('Tamna'), 'strait'],
+  [byName('Haenam'), byName('Tamna'), 'strait'],
+  // Japan Internal Straits
+  [byName('Hakata'), byName('Shimonoseki'), 'strait'],
+  [byName('Kokura'), byName('Shimonoseki'), 'strait'],
+  [byName('Oita'), byName('Matsuyama'), 'strait'],
+  [byName('Oita'), byName('Uwajima'), 'strait'],
+  [byName('Imabari'), byName('Hiroshima'), 'strait'],
+  [byName('Takamatsu'), byName('Okayama'), 'strait'],
+  [byName('Tokushima'), byName('Wakayama'), 'strait'],
+  [byName('Aomori'), byName('Hakodate'), 'strait'],
+  [byName('Mutsu'), byName('Matsumae'), 'strait'],
+  // Formosa & Luzon Straits
+  [byName('Fuzhou'), byName('Taipei'), 'sea'],
+  [byName('Quanzhou'), byName('Tainan'), 'sea'],
+  [byName('Kaohsiung'), byName('Laoag'), 'strait'],
+  [byName('Tainan'), byName('Vigan'), 'sea'],
+  // Maritime Silk Road / South China Sea
+  [byName('Quanzhou'), byName('Van Don'), 'sea'],
+  [byName('Nagapattinam'), byName('Kedah'), 'sea'],
+  // Strait of Malacca & Sunda Strait
+  [byName('Pasai'), byName('Kedah'), 'strait'],
+  [byName('Medan'), byName('Penang'), 'strait'],
+  [byName('Siak'), byName('Malacca'), 'strait'],
+  [byName('Jambi'), byName('Malacca'), 'strait'],
+  [byName('Palembang'), byName('Temasek'), 'strait'],
+  [byName('Lampung'), byName('Banten'), 'strait'],
+  // Java, Bali, Borneo, Philippines, Sulawesi & Moluccas
+  [byName('Banyuwangi'), byName('Buleleng'), 'strait'],
+  [byName('Banyuwangi'), byName('Bedulu'), 'strait'],
+  [byName('Palembang'), byName('Pontianak'), 'sea'],
+  [byName('Temasek'), byName('Santubong'), 'sea'],
+  [byName('Sunda Kelapa'), byName('Tanjungpura'), 'sea'],
+  [byName('Surabaya'), byName('Banjarmasin'), 'sea'],
+  [byName('Brunei'), byName('Tondo'), 'sea'],
+  [byName('Kudat'), byName('Zamboanga'), 'sea'],
+  [byName('Sandakan'), byName('Zamboanga'), 'sea'],
+  [byName('Batangas'), byName('Cagayan'), 'sea'],
+  [byName('Legazpi'), byName('Surigao'), 'strait'],
+  [byName('Naga'), byName('Butuan'), 'sea'],
+  [byName('Tarakan'), byName('Palu'), 'sea'],
+  [byName('Balikpapan'), byName('Makassar'), 'sea'],
+  [byName('Banjarmasin'), byName('Makassar'), 'sea'],
+  [byName('Surabaya'), byName('Makassar'), 'sea'],
+  [byName('Manado'), byName('Sarangani'), 'sea'],
+  [byName('Manado'), byName('Ternate'), 'sea'],
+  [byName('Kendari'), byName('Ambon'), 'sea'],
+  [byName('Jailolo'), byName('Sorong'), 'strait'],
+  [byName('Seram'), byName('Fakfak'), 'sea'],
+  [byName('Seram'), byName('Kaimana'), 'sea'],
+  // Torres Strait, Arafura Sea & Bass Strait
+  [byName('Daru'), byName('Cape York'), 'strait'],
+  [byName('Merauke'), byName('Cape York'), 'strait'],
+  [byName('Port Moresby'), byName('Cooktown'), 'sea'],
+  [byName('Makassar'), byName('Larrakia'), 'sea'],
+  [byName('Seram'), byName('Yirrkala'), 'sea'],
+  [byName('Narrm'), byName('Launceston'), 'strait'],
+  [byName('Gippsland'), byName('St Helens'), 'strait'],
+  [byName('Warrnambool'), byName('Burnie'), 'strait'],
+  // v1.9 Trans-Saharan Caravan Routes & Indian Ocean / Red Sea African Sea Lanes
+  // Trans-Saharan Caravan Routes (Maghreb <-> Ghana / Mali / Songhai / Kanem-Bornu / Egypt)
+  [byName('Marrakesh'), byName('Sijilmasa'), 'caravan'],
+  [byName('Sijilmasa'), byName('Taghaza'), 'caravan'],
+  [byName('Taghaza'), byName('Timbuktu'), 'caravan'],
+  [byName('Sijilmasa'), byName('Awdaghost'), 'caravan'],
+  [byName('Awdaghost'), byName('Koumbi Saleh'), 'caravan'],
+  [byName('Chinguetti'), byName('Tekrur'), 'caravan'],
+  [byName('Fez'), byName('Touat'), 'caravan'],
+  [byName('Touat'), byName('Gao'), 'caravan'],
+  [byName('Gao'), byName('Agadez'), 'caravan'],
+  [byName('Agadez'), byName('Kano'), 'caravan'],
+  [byName('Tripoli Maghreb'), byName('Ghadames'), 'caravan'],
+  [byName('Ghadames'), byName('Murzuq'), 'caravan'],
+  [byName('Murzuq'), byName('Bilma'), 'caravan'],
+  [byName('Bilma'), byName('Njimi'), 'caravan'],
+  [byName('Kharga'), byName('Kufra'), 'caravan'],
+  [byName('Kufra'), byName('Murzuq'), 'caravan'],
+  // Red Sea & Gulf of Aden Crossings
+  [byName('Jeddah'), byName('Suakin'), 'strait'],
+  [byName('Jeddah'), byName('Massawa'), 'strait'],
+  [byName('Aden'), byName('Zeila'), 'strait'],
+  [byName('Aden'), byName('Berbera'), 'sea'],
+  // Indian Ocean Monsoon Sea Lanes (Swahili Coast / Mogadishu / Madagascar <-> Yemen / Oman / Gujarat / Malabar)
+  [byName('Aden'), byName('Mogadishu'), 'sea'],
+  [byName('Dhofar'), byName('Mogadishu'), 'sea'],
+  [byName('Muscat'), byName('Mogadishu'), 'sea'],
+  [byName('Muscat'), byName('Kilwa'), 'sea'],
+  [byName('Somnath'), byName('Mogadishu'), 'sea'],
+  [byName('Somnath'), byName('Mombasa'), 'sea'],
+  [byName('Somnath'), byName('Kilwa'), 'sea'],
+  [byName('Calicut'), byName('Kilwa'), 'sea'],
+  [byName('Quilon'), byName('Vohemar'), 'sea'],
+  // Swahili Straits, Zanzibar, Pemba, Comoros & Madagascar Channel
+  [byName('Bagamoyo'), byName('Unguja'), 'strait'],
+  [byName('Dar es Salaam'), byName('Unguja'), 'strait'],
+  [byName('Tanga'), byName('Pemba Isl'), 'strait'],
+  [byName('Unguja'), byName('Pemba Isl'), 'strait'],
+  [byName('Kilwa'), byName('Ngazidja'), 'sea'],
+  [byName('Ngazidja'), byName('Mahajanga'), 'sea'],
+  [byName('Anjouan'), byName('Nosy Be'), 'sea'],
+  [byName('Mozambique Isl'), byName('Mahajanga'), 'sea'],
+  [byName('Sofala'), byName('Morondava'), 'sea'],
+  [byName('Inhambane'), byName('Toliara'), 'sea'],
+  // v2.0 Caribbean Islands, North Atlantic Stepping Stones, Bering Strait & Strait of Magellan
+  // Caribbean Islands
+  [byName('Habana'), byName('Calusa'), 'sea'],
+  [byName('Grand Bahama'), byName('Tequesta'), 'sea'],
+  [byName('Lucaya'), byName('Habana'), 'strait'],
+  [byName('Inagua'), byName('Baracoa'), 'strait'],
+  [byName('Guanahacabibes'), byName('Tulum'), 'sea'],
+  [byName('Baracoa'), byName('Marien'), 'strait'],
+  [byName('Santiago Cuba'), byName('Xaymaca'), 'strait'],
+  [byName('Trinidad Cuba'), byName('Montego'), 'sea'],
+  [byName('Higuey'), byName('Mayaguez'), 'strait'],
+  [byName('Boriken'), byName('Antigua'), 'strait'],
+  [byName('Grenada'), byName('Kairi'), 'strait'],
+  [byName('Kairi'), byName('Orinoco Delta'), 'strait'],
+  [byName('San Fernando'), byName('Orinoco Delta'), 'strait'],
+  [byName('Maguana'), byName('Tayrona'), 'sea'],
+  // North Atlantic Stepping Stones (Norway <-> Iceland <-> Greenland <-> Vinland <-> Canada)
+  [byName('Bergen'), byName('Holar'), 'sea'],
+  [byName('Nidaros'), byName('Holar'), 'sea'],
+  [byName('Reykjavik'), byName('Gardar'), 'sea'],
+  [byName('Brattahlid'), byName('Vinland'), 'sea'],
+  [byName('Vinland'), byName('Labrador'), 'strait'],
+  [byName('Beothuk'), byName('Gaspe'), 'strait'],
+  [byName('Beothuk'), byName('Halifax'), 'sea'],
+  // Bering Strait (REAL Siberia/Chukotka <-> Alaska, wrapped across antimeridian!)
+  [byName('Uelen'), byName('Nome'), 'wrap'],
+  [byName('Anadyr'), byName('Bethel'), 'wrap'],
+  [byName('Petropavlovsk'), byName('Nemuro'), 'strait'],
+  [byName('Nikolaevsk'), byName('Wakkanai'), 'strait'],
+  // Strait of Magellan (Patagonia <-> Tierra del Fuego)
+  [byName('Punta Arenas'), byName('Selknam'), 'strait'],
+  [byName('Rio Gallegos'), byName('Selknam'), 'strait'],
+  // v2.1 Missing Corners: Ryukyu, Maldives, Andaman & Nicobar, Socotra, New Zealand & Polynesia
+  [byName('Kagoshima'), byName('Amami'), 'strait'],
+  [byName('Amami'), byName('Okinawa'), 'strait'],
+  [byName('Okinawa'), byName('Taipei'), 'sea'],
+  [byName('Quilon'), byName('Male'), 'sea'],
+  [byName('Galle'), byName('Male'), 'sea'],
+  [byName('Male'), byName('Addu'), 'strait'],
+  [byName('Bassein'), byName('Andaman'), 'sea'],
+  [byName('Nagapattinam'), byName('Andaman'), 'sea'],
+  [byName('Andaman'), byName('Nicobar'), 'strait'],
+  [byName('Nicobar'), byName('Lamuri'), 'strait'],
+  [byName('Aden'), byName('Socotra'), 'sea'],
+  [byName('Dhofar'), byName('Socotra'), 'sea'],
+  [byName('Guardafui'), byName('Socotra'), 'strait'],
+  [byName('Te Whanganui'), byName('Whakatu'), 'strait'],
+  [byName('Warrane'), byName('Tamaki'), 'sea'],
+  [byName('Nipaluna'), byName('Awarua'), 'sea'],
+  [byName('Tamaki'), byName('Tongatapu'), 'wrap'],
+  [byName('Tongatapu'), byName('Samoa'), 'strait'],
+  [byName('Samoa'), byName('Hawaii'), 'sea'],
+  [byName('Hawaii'), byName('Maui'), 'strait'],
+  [byName('Maui'), byName('Oahu'), 'strait'],
+  [byName('Oahu'), byName('Unalaska'), 'sea'],
+  [byName('Hawaii'), byName('Chumash'), 'sea'],
+  // v2.2 Mythic Realms: Atlantis <-> Eumelos <-> Iberia / Ireland / Maghreb / North America
+  [byName('Ochre Bay'), byName('Aurelia East'), 'strait'],
+  [byName('Kernos'), byName('Nautilus Cay'), 'strait'],
+  [byName('Pillaria'), byName('Eumelia'), 'strait'],
+  [byName('Pelagos East'), byName('Lisbon'), 'sea'],
+  [byName('Albatross'), byName('Porto'), 'sea'],
+  [byName('Eumelia'), byName('Cadiz'), 'sea'],
+  [byName('Aetheris'), byName('Galway'), 'sea'],
+  [byName('Gadeiros'), byName('Cork'), 'sea'],
+  [byName('Pillar View'), byName('Limerick'), 'sea'],
+  [byName('Eumelia'), byName('Tangier'), 'sea'],
+  [byName('Pelagos East'), byName('Rabat'), 'sea'],
+  [byName('Pillaria'), byName('Taroudant'), 'sea'],
+  [byName('Chalcos'), byName('Halifax'), 'sea'],
+  [byName('Anvilia'), byName('Beothuk'), 'sea'],
+  [byName('Orichalcum'), byName('Penobscot'), 'sea'],
+  [byName('Atlas Gate'), byName('Grand Bahama'), 'sea'],
+  // Mu Empire <-> Polynesia / Luggnagg / Japan / Australia / Andes
+  [byName('Raro'), byName('Hawaii'), 'sea'],
+  [byName('Maha Mu'), byName('Samoa'), 'strait'],
+  [byName('Ualana'), byName('Tongatapu'), 'strait'],
+  [byName('Maha Mu'), byName('Lillip Reach'), 'wrap'],
+  [byName('Raro'), byName('Choshi'), 'wrap'],
+  [byName('Moorea Mu'), byName('Warrane'), 'wrap'],
+  [byName('Ualana'), byName('Meanjin'), 'wrap'],
+  [byName('Koro Mu'), byName('Chan Chan'), 'sea'],
+  [byName('Kahiki'), byName('Nazca'), 'sea'],
+  [byName('Nukuhiva'), byName('Pachacamac'), 'sea'],
+  // Luggnagg <-> Heian Japan & Hokkaido
+  [byName('Kumo Bay'), byName('Choshi'), 'strait'],
+  [byName('Traldragdubb'), byName('Sendai'), 'sea'],
+  [byName('Nami'), byName('Nemuro'), 'sea'],
+  [byName('Clumegnig'), byName('Odawara'), 'sea'],
+  // Madripoor <-> Strait of Malacca / Srivijaya / Borneo
+  [byName('Riau Gate'), byName('Temasek'), 'strait'],
+  [byName('Cinder Cove'), byName('Palembang'), 'strait'],
+  [byName('Princess Bar'), byName('Jambi'), 'strait'],
+  [byName('Pearl Reach'), byName('Pontianak'), 'strait'],
+  [byName('Lotus Dock'), byName('Malacca'), 'sea'],
+  [byName('Tiger Quay'), byName('Santubong'), 'sea'],
+  // v2.3 Westeros <-> Atlantis / Ireland / Britain / North America & Iron Islands straits
+  [byName('Gulltown'), byName('Anvilia'), 'sea'],
+  [byName("King's Landing"), byName('Orichalcum'), 'sea'],
+  [byName('Dragonstone'), byName('Chalcos'), 'sea'],
+  [byName("Storm's End"), byName('Atlas Gate'), 'sea'],
+  [byName('Sunspear'), byName('Atlas Gate'), 'sea'],
+  [byName('White Harbor'), byName('Gadeiros'), 'sea'],
+  [byName('Eastwatch'), byName('Galway'), 'sea'],
+  [byName('White Harbor'), byName('Cork'), 'sea'],
+  [byName('Hardhome'), byName('Reykjavik'), 'sea'],
+  [byName('Bear Island'), byName('Beothuk'), 'strait'],
+  [byName('White Harbor'), byName('Halifax'), 'sea'],
+  [byName('Pyke'), byName('Chesapeake'), 'sea'],
+  [byName('Lannisport'), byName('Roanoke'), 'sea'],
+  [byName('Oldtown'), byName('Tequesta'), 'sea'],
+  [byName('Sunspear'), byName('Antigua'), 'sea'],
+  [byName('Pyke'), byName('Lannisport'), 'strait'],
+  [byName('Great Wyk'), byName('Casterly Rock'), 'strait'],
+  [byName('Harlaw'), byName('Fair Isle'), 'strait'],
+  [byName('Old Wyk'), byName('Kayce'), 'strait'],
+  // v2.4 Middle-earth <-> South America, Southern Africa, Atlantis & Westeros
+  [byName('Grey Havens'), byName('Salvador'), 'sea'],
+  [byName('Dol Amroth'), byName('Guanabara'), 'sea'],
+  [byName('Dol Amroth'), byName('Porto Alegre'), 'sea'],
+  [byName('Umbar'), byName('Montevideo'), 'sea'],
+  [byName('Umbar'), byName('Mar del Plata'), 'sea'],
+  [byName('Iron Hills'), byName('Luanda'), 'sea'],
+  [byName('Barad-dur'), byName('Benguela'), 'sea'],
+  [byName('Pelargir'), byName('Walvis'), 'sea'],
+  [byName('Umbar'), byName('Hui Gaeb'), 'sea'],
+  [byName('Harondor'), byName('Agulhas'), 'sea'],
+  [byName('Grey Havens'), byName('Atlas Gate'), 'sea'],
+  [byName('Fornost'), byName('Pillaria'), 'sea'],
+  [byName('Iron Hills'), byName('Eumelia'), 'sea'],
+  [byName('Grey Havens'), byName('Sunspear'), 'sea'],
+  [byName('Fornost'), byName('Starfall'), 'sea'],
+  [byName('Grey Havens'), byName('Oldtown'), 'sea'],
+  // v2.6 Warhammer Old World <-> South America, Mu, Southern Australia / NZ & Internal Straits
+  [byName('Karaz-a-Karak'), byName('Nazca'), 'sea'],
+  [byName('Karak Azul'), byName('Arica'), 'sea'],
+  [byName('Volksgrad'), byName('Pachacamac'), 'sea'],
+  [byName('Black Crag'), byName('Valparaiso'), 'sea'],
+  [byName('Karak Eight Peaks'), byName('Arauco'), 'sea'],
+  [byName('Ekrund'), byName('Chiloe'), 'sea'],
+  [byName('Graeling Hold'), byName('Koro Mu'), 'sea'],
+  [byName('Couronne'), byName('Kahiki'), 'sea'],
+  [byName('Bordeleaux'), byName('Raivavae'), 'sea'],
+  [byName('Magritta'), byName('Naacal'), 'sea'],
+  [byName('Sartosa'), byName('Lemura'), 'sea'],
+  [byName('Magritta'), byName('Warrane'), 'wrap'],
+  [byName('Sartosa'), byName('Narrm'), 'wrap'],
+  [byName('Black Crag'), byName('Nipaluna'), 'wrap'],
+  [byName('Luccini'), byName('Awarua'), 'wrap'],
+  [byName('Bilbali'), byName('Tamaki'), 'wrap'],
+  [byName('Sartosa'), byName('Luccini'), 'strait'],
+  [byName('Sartosa'), byName('Remas'), 'strait'],
+  [byName('Sartosa'), byName('Magritta'), 'sea'],
+  [byName('Marienburg'), byName('Graeling Hold'), 'strait'],
+  [byName('Salzenmund'), byName('Vanaheimling'), 'strait'],
+  [byName('Couronne'), byName('Bjornling'), 'sea'],
 ];
 const seaLanes = [];
 for (const [a, b, kind] of SEA_LANE_DEFS) {
@@ -1863,6 +2248,22 @@ function classifyTerrain(s, nearRiver, nearCoast) {
   const [lon, lat] = unproject(s.x, s.y);
   const eurT = classifyEurTerrain(s, lon, lat, nearRiver, nearCoast, rand);
   if (eurT) return eurT;
+  const v18T = classifyV18Terrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (v18T) return v18T;
+  const afrT = classifyAfricaTerrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (afrT) return afrT;
+  const ameT = classifyAmericasTerrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (ameT) return ameT;
+  const v21T = classifyV21Terrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (v21T) return v21T;
+  const v22T = classifyV22Terrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (v22T) return v22T;
+  const wT = classifyWesterosTerrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (wT) return wT;
+  const meT = classifyMiddleEarthTerrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (meT) return meT;
+  const whT = classifyWarhammerTerrain(s, lon, lat, nearRiver, nearCoast, rand);
+  if (whT) return whT;
   // v1.6 Middle East, Anatolia, Levant, Mesopotamia, Arabia, Egypt & Caucasus terrain
   if (s.regionId === 'anatolia_rum') {
     if (nearCoast) return 'Coast';
@@ -2118,15 +2519,23 @@ const MAJOR_FORTS = new Set([
   'Kiev', 'Novgorod', 'Vladimir', 'Suzdal', 'Smolensk', 'Polotsk', 'Halych', 'Chernigov', 'Ryazan', 'Bolgar', 'Bilyar', 'Sarkel', 'Cherson', 'Sharukan', 'Saqsin', 'Otrar', 'Deluun Boldog', 'Baliklig', 'Chingi-Tura',
   'Constantinople', 'Nicaea', 'Iconium', 'Sebasteia', 'Antioch', 'Edessa', 'Jerusalem', 'Acre', 'Damascus', 'Aleppo', 'Baghdad', 'Mosul', 'Cairo', 'Alexandria', 'Mecca', 'Medina', 'Aden', 'Kutaisi', 'Tbilisi', 'Ani', 'Sis', 'Derbent', 'Krak',
   ...EUR_MAJOR_FORTS,
+  ...V18_MAJOR_FORTS,
+  ...AFRICA_MAJOR_FORTS,
+  ...AMERICAS_MAJOR_FORTS,
+  ...V21_MAJOR_FORTS,
+  ...V22_MAJOR_FORTS,
+  ...WESTEROS_MAJOR_FORTS,
+  ...MIDDLE_EARTH_MAJOR_FORTS,
+  ...WARHAMMER_MAJOR_FORTS,
 ]);
 
 const provinces = seeds.map((s, i) => {
   const r = regionMap[s.regionId];
   const poly = LAND_POLYS[s.landId] || MAINLAND_POLY;
   const coastDist = distToPolyBoundary([s.x, s.y], poly);
-  const nearCoast = s.isPort || (coastDist < 17 && !LANDLOCKED_REGIONS.has(s.regionId));
+  const nearCoast = s.isPort || (coastDist < 13 && !LANDLOCKED_REGIONS.has(s.regionId));
   const riverDist = minDistToRivers([s.x, s.y]);
-  const nearRiver = riverDist < 17;
+  const nearRiver = riverDist < 13;
   const terrain = classifyTerrain(s, nearRiver, nearCoast);
 
   // Authentic EU4-style base Tax/Prod/Manpower
@@ -2144,21 +2553,91 @@ const provinces = seeds.map((s, i) => {
   baseTax = Math.max(1, Math.min(8, baseTax));
   baseProd = Math.max(1, Math.min(8, baseProd));
   baseMan = Math.max(1, Math.min(7, baseMan));
+  // Low-dev frontier override for uncolonized New Zealand (Aotearoa) & East Siberia
+  if (s.owner === 'aotearoa') { baseTax = 1; baseProd = 1; baseMan = 1; }
+  else if (s.regionId === 'siberia_yakutia_kamchatka' && !s.isCapital) { baseTax = 1; baseProd = Math.min(2, baseProd); baseMan = 1; }
+  // v2.2 Mythic trait province overrides (high-gold El Dorado, high-fort Latveria, rich trade Madripoor, monastic Shambhala/Agartha)
+  if (s.owner === 'el_dorado') { baseTax = Math.min(8, baseTax + 2); baseProd = Math.min(8, baseProd + 2); }
+  else if (s.owner === 'madripoor') { baseTax = Math.max(5, Math.min(8, baseTax + 2)); baseProd = Math.max(6, Math.min(8, baseProd + 2)); }
+  else if (s.owner === 'poseidonis' || s.owner === 'mu_empire') { baseTax = Math.min(8, baseTax + 1); baseProd = Math.min(8, baseProd + 1); }
+  else if (s.owner === 'latveria') { baseProd = Math.min(8, baseProd + 1); baseMan = Math.min(7, baseMan + 1); }
+  else if (s.owner === 'shambhala' || s.owner === 'agartha') { baseTax = Math.min(8, baseTax + 1); }
+  // v2.3 Westeros trait province overrides
+  else if (s.owner === 'beyond_wall' && !s.isCapital) { baseTax = 1; baseProd = 1; baseMan = 1; }
+  else if (s.owner === 'westerlands') { baseTax = Math.min(8, baseTax + 1); baseProd = Math.min(8, baseProd + 2); }
+  else if (s.owner === 'the_reach') { baseTax = Math.min(8, baseTax + 2); baseMan = Math.min(7, baseMan + 2); }
+  else if (s.owner === 'crownlands' && s.isCapital) { baseTax = 8; baseProd = 7; baseMan = 7; }
+  // v2.4 Middle-earth trait province overrides
+  else if (s.owner === 'eriador_shire') { baseTax = Math.min(8, baseTax + 2); }
+  else if (s.owner === 'erebor_dale') { baseProd = Math.min(8, baseProd + 2); baseTax = Math.min(8, baseTax + 1); }
+  else if (s.owner === 'mordor') { baseMan = Math.min(7, baseMan + 2); }
+  else if (s.owner === 'gondor' && s.isCapital) { baseTax = 8; baseProd = 7; baseMan = 7; }
+  // v2.6 Warhammer Old World trait province overrides
+  else if (s.owner === 'the_empire' && s.name === 'Marienburg') { baseTax = 8; baseProd = 8; baseMan = 6; }
+  else if (s.owner === 'the_empire' && s.isCapital) { baseTax = 8; baseProd = 7; baseMan = 7; }
+  else if (s.owner === 'dwarfs_wem') { baseProd = Math.min(8, baseProd + 2); baseTax = Math.min(8, baseTax + 1); }
+  else if (s.owner === 'greenskins') { baseMan = Math.min(7, baseMan + 2); }
+  else if (s.owner === 'estalia_tilea') { baseProd = Math.min(8, baseProd + 1); baseTax = Math.min(8, baseTax + 1); }
+  else if (s.owner === 'norsca' && !s.isCapital) { baseTax = 1; baseProd = Math.min(2, baseProd); baseMan = Math.min(2, baseMan); }
 
-  const good = r.goods[i % r.goods.length];
-  const fort = s.isCapital ? 2 : (s.devBoost >= 4 || MAJOR_FORTS.has(s.name) ? 1 : 0);
+  let good = r.goods[i % r.goods.length];
+  if (s.owner === 'el_dorado') good = (i % 5 === 0) ? 'Gems' : 'Gold';
+  else if (s.owner === 'dwarfs_wem' && (i % 4 === 0 || ['Karaz-a-Karak', 'Karak Kadrin', 'Karak Azul', 'Zhufbar'].includes(s.name))) good = (i % 8 === 0) ? 'Gems' : 'Gold';
+  else if (s.owner === 'the_empire' && s.name === 'Marienburg') good = 'Spices';
+  else if (s.owner === 'bretonnia' && i % 2 === 0) good = 'Horses';
+  else if (s.owner === 'estalia_tilea' && i % 2 === 0) good = (i % 4 === 0) ? 'Silk' : 'Pearls';
+  else if (s.owner === 'norsca') good = (i % 2 === 0) ? 'Furs' : 'Fish';
+  else if (s.owner === 'westerlands' && (i % 3 === 0 || s.name === 'Casterly Rock' || s.name === 'Castamere' || s.name === 'Lannisport')) good = 'Gold';
+  else if (s.owner === 'erebor_dale' && (i % 2 === 0 || s.name === 'Erebor' || s.name === 'Iron Hills')) good = (i % 4 === 0) ? 'Gems' : 'Gold';
+  else if (s.owner === 'eriador_shire' && i % 2 === 0) good = 'Wheat';
+  else if (s.owner === 'harad_umbar') good = (i % 3 === 0) ? 'Spices' : (i % 3 === 1 ? 'Horses' : 'Pearls');
+  else if (s.owner === 'mordor') good = (i % 2 === 0) ? 'Iron' : 'Copper';
+  else if (s.owner === 'the_reach' && i % 2 === 0) good = 'Wheat';
+  else if (s.owner === 'beyond_wall') good = (i % 2 === 0) ? 'Furs' : 'Timber';
+  else if (s.owner === 'dorne') good = (i % 3 === 0) ? 'Spices' : (i % 3 === 1 ? 'Horses' : 'Salt');
+  else if (s.owner === 'orichalcum' && i % 2 === 0) good = 'Orichalcum';
+  else if (s.owner === 'poseidonis' && i % 3 === 0) good = 'Orichalcum';
+  let fort = s.isCapital ? 2 : (s.devBoost >= 4 || MAJOR_FORTS.has(s.name) ? 1 : 0);
+  if (s.owner === 'latveria') fort = s.isCapital ? 3 : Math.max(fort, (i % 2 === 0 ? 2 : 1));
+  else if (s.owner === 'the_vale') fort = s.isCapital ? 3 : Math.max(fort, (i % 2 === 0 ? 2 : 1));
+  else if (s.owner === 'dwarfs_wem' && (s.isCapital || ['Karak Kadrin', 'Zhufbar', 'Karak Azul', 'Barak Varr'].includes(s.name) || i % 5 === 0)) fort = Math.max(fort, s.isCapital ? 3 : 2);
+  else if (s.owner === 'gondor' && (s.isCapital || ['Osgiliath', 'Dol Amroth', 'Cair Andros', 'Pelargir'].includes(s.name))) fort = 3;
+  else if (['Altdorf', 'Middenheim', 'Talabheim', 'Castle Drakenhof', 'Kislev City', 'Praag', 'Karaz-a-Karak', 'Black Crag', 'Karak Eight Peaks', 'Minas Tirith', 'Barad-dur', 'Black Gate', 'Minas Morgul', 'Rivendell', 'Moria', 'Erebor', 'Orthanc', 'Helms Deep', 'Umbar', 'Dol Guldur', 'Castle Black', 'Eastwatch', 'Shadow Tower', 'Moat Cailin', 'Winterfell', "King's Landing", 'Dragonstone', "Storm's End", 'Casterly Rock', 'The Eyrie'].includes(s.name)) fort = 3;
+  else if (s.owner === 'graustark' && s.isCapital) fort = 3;
+  else if ((s.owner === 'poseidonis' || s.owner === 'shambhala' || s.owner === 'agartha') && s.isCapital) fort = 3;
 
   // Authentic religion & culture overrides
   let rel = r.rel;
   let cul = r.cul;
   if (s.owner === 'badakhshan' || s.owner === 'alamut' || s.owner === 'fatimid') rel = 'Ismaili';
-  else if (s.owner === 'guge' || s.owner === 'utsang') rel = 'Vajrayana';
+  else if (s.owner === 'guge' || s.owner === 'utsang' || s.owner === 'shambhala' || s.owner === 'agartha') rel = 'Vajrayana';
+  else if (['poseidonis', 'orichalcum', 'atlas_heg', 'eumelos', 'gadeiros'].includes(s.owner)) rel = 'Atlantean';
+  else if (s.owner === 'mu_empire') rel = 'Solar Mu';
+  else if (['westeros_north', 'beyond_wall'].includes(s.owner)) rel = 'Old Gods';
+  else if (['riverlands', 'westerlands', 'the_vale', 'crownlands', 'the_reach', 'stormlands', 'dorne'].includes(s.owner)) rel = 'Seven';
+  else if (s.owner === 'iron_islands') rel = 'Drowned God';
+  else if (['gondor', 'rohan', 'eriador_shire', 'rivendell_misty', 'lothlorien_mirkwood', 'erebor_dale'].includes(s.owner)) rel = 'Valar';
+  else if (['mordor', 'isengard_dunland', 'harad_umbar'].includes(s.owner)) rel = 'Shadow';
+  else if (s.owner === 'the_empire') rel = 'Sigmar';
+  else if (s.owner === 'bretonnia') rel = 'The Lady';
+  else if (s.owner === 'sylvania') rel = 'Undeath';
+  else if (s.owner === 'kislev') rel = 'Ursun';
+  else if (s.owner === 'dwarfs_wem') rel = 'Ancestors';
+  else if (s.owner === 'greenskins') rel = 'Gork Mork';
+  else if (s.owner === 'estalia_tilea') rel = 'Myrmidia';
+  else if (s.owner === 'norsca') rel = 'Chaos';
   else if (s.owner === 'song') rel = 'Confucian';
-  else if (['rus', 'byzantium', 'georgia', 'armenia'].includes(s.owner)) rel = 'Orthodox';
-  else if (['jerusalem', 'edessa', 'hre', 'france', 'england', 'scotland', 'castile', 'papacy', 'venice', 'sicily', 'hungary', 'poland', 'denmark', 'norway', 'sweden'].includes(s.owner)) rel = 'Catholic';
-  else if (['kerait', 'tatar', 'ongud', 'cuman', 'khamag', 'naiman'].includes(s.owner)) rel = 'Tengrist';
-  else if (['chitral', 'pagan', 'arakan', 'mon', 'haripunjaya', 'shan', 'liao', 'xia', 'dali'].includes(s.owner)) rel = 'Buddhist';
-  else if (['ghaznavid', 'ghurid', 'seljuk', 'saffarid', 'bamiyan', 'makran', 'kalat', 'sumra', 'khwarazm', 'karakhanid', 'kerman', 'fars', 'azerbaijan', 'hormuz', 'volga_bulgar', 'rum', 'danishmend', 'abbasid', 'almoravid'].includes(s.owner)) rel = 'Sunni';
+  else if (['rus', 'byzantium', 'georgia', 'armenia', 'graustark'].includes(s.owner)) rel = 'Orthodox';
+  else if (['jerusalem', 'edessa', 'hre', 'france', 'england', 'scotland', 'castile', 'papacy', 'venice', 'sicily', 'hungary', 'poland', 'denmark', 'norway', 'sweden', 'iceland', 'latveria'].includes(s.owner)) rel = 'Catholic';
+  else if (['kerait', 'tatar', 'ongud', 'cuman', 'khamag', 'naiman', 'siberia'].includes(s.owner)) rel = 'Tengrist';
+  else if (['chitral', 'pagan', 'arakan', 'mon', 'haripunjaya', 'shan', 'liao', 'xia', 'dali', 'goryeo', 'daiviet', 'srivijaya', 'brunei', 'tondo', 'maldives', 'luggnagg', 'madripoor'].includes(s.owner)) rel = 'Buddhist';
+  else if (s.owner === 'heian') rel = 'Shinto';
+  else if (['ainu', 'formosa', 'ternate', 'papua', 'mali', 'hausa', 'ife', 'buganda', 'kongo', 'luba', 'mapungubwe', 'zimbabwe', 'khoikhoi', 'merina', 'sakalava', 'mississippi', 'iroquois', 'cherokee', 'pueblo', 'plains', 'haida', 'cree', 'toltec', 'maya', 'zapotec', 'mixtec', 'taino', 'carib', 'muisca', 'chimu', 'cusco', 'tiwanaku', 'amazon', 'tupi', 'guarani', 'mapuche', 'tehuelche', 'ryukyu', 'andaman', 'aotearoa', 'tonga', 'hawaii', 'el_dorado'].includes(s.owner)) rel = 'Animist';
+  else if (['nubia', 'ethiopia', 'socotra'].includes(s.owner)) rel = 'Coptic';
+  else if (['yolngu', 'yuggera', 'wiradjuri', 'kulin', 'noongar', 'anangu', 'palawa'].includes(s.owner)) rel = 'Dreaming';
+  else if (['khmer', 'champa', 'sunda', 'kutai', 'butuan'].includes(s.owner)) rel = 'Shaiva';
+  else if (s.owner === 'kediri') rel = 'Vaishnava';
+  else if (['ghaznavid', 'ghurid', 'seljuk', 'saffarid', 'bamiyan', 'makran', 'kalat', 'sumra', 'khwarazm', 'karakhanid', 'kerman', 'fars', 'azerbaijan', 'hormuz', 'volga_bulgar', 'rum', 'danishmend', 'abbasid', 'almoravid', 'ghana', 'takrur', 'songhai', 'kanem', 'adal', 'mogadishu', 'kilwa'].includes(s.owner)) rel = 'Sunni';
   if (s.owner === 'byzantium') cul = 'Greek';
   else if (s.owner === 'georgia') cul = 'Georgian';
   else if (s.owner === 'armenia') cul = 'Armenian';
@@ -2175,7 +2654,105 @@ const provinces = seeds.map((s, i) => {
   else if (s.owner === 'sicily') cul = 'Norman';
   else if (s.owner === 'hungary') cul = 'Hungarian';
   else if (s.owner === 'poland') cul = 'Polish';
-  else if (['denmark', 'norway', 'sweden'].includes(s.owner)) cul = 'Norse';
+  else if (['denmark', 'norway', 'sweden', 'iceland'].includes(s.owner)) cul = 'Norse';
+  else if (s.owner === 'goryeo') cul = 'Korean';
+  else if (s.owner === 'heian') cul = 'Japanese';
+  else if (s.owner === 'ainu') cul = 'Ainu';
+  else if (s.owner === 'daiviet') cul = 'Vietnamese';
+  else if (s.owner === 'khmer') cul = 'Khmer';
+  else if (s.owner === 'champa') cul = 'Cham';
+  else if (s.owner === 'srivijaya' || s.owner === 'brunei') cul = 'Malay';
+  else if (s.owner === 'sunda') cul = 'Sundanese';
+  else if (s.owner === 'kediri') cul = 'Javanese';
+  else if (s.owner === 'kutai') cul = 'Dayak';
+  else if (s.owner === 'tondo') cul = 'Tagalog';
+  else if (s.owner === 'butuan') cul = 'Visayan';
+  else if (s.owner === 'ternate') cul = 'Moluccan';
+  else if (s.owner === 'formosa') cul = 'Formosan';
+  else if (['yolngu', 'yuggera', 'wiradjuri', 'kulin', 'noongar', 'anangu'].includes(s.owner)) cul = 'Aboriginal';
+  else if (s.owner === 'papua') cul = 'Papuan';
+  else if (s.owner === 'palawa') cul = 'Palawa';
+  else if (s.owner === 'ghana') cul = 'Soninke';
+  else if (s.owner === 'takrur') cul = 'Wolof';
+  else if (s.owner === 'mali') cul = 'Mandinka';
+  else if (s.owner === 'songhai') cul = 'Songhai';
+  else if (s.owner === 'kanem') cul = 'Kanuri';
+  else if (s.owner === 'hausa') cul = 'Hausa';
+  else if (s.owner === 'ife') cul = 'Yoruba';
+  else if (s.owner === 'nubia') cul = 'Nubian';
+  else if (s.owner === 'ethiopia') cul = 'Ethiopian';
+  else if (s.owner === 'adal' || s.owner === 'mogadishu') cul = 'Somali';
+  else if (s.owner === 'kilwa') cul = 'Swahili';
+  else if (s.owner === 'buganda') cul = 'Ganda';
+  else if (s.owner === 'kongo') cul = 'Kongo';
+  else if (s.owner === 'luba') cul = 'Luba';
+  else if (s.owner === 'mapungubwe' || s.owner === 'zimbabwe') cul = 'Shona';
+  else if (s.owner === 'khoikhoi') cul = 'Khoisan';
+  else if (s.owner === 'merina' || s.owner === 'sakalava') cul = 'Malagasy';
+  else if (s.owner === 'mississippi') cul = 'Mississippian';
+  else if (s.owner === 'iroquois') cul = 'Iroquoian';
+  else if (s.owner === 'cherokee') cul = 'Muskogean';
+  else if (s.owner === 'pueblo') cul = 'Puebloan';
+  else if (s.owner === 'plains') cul = 'Plains';
+  else if (s.owner === 'haida') cul = 'Salish';
+  else if (s.owner === 'cree') cul = 'Algonquian';
+  else if (s.owner === 'toltec') cul = 'Nahua';
+  else if (s.owner === 'maya') cul = 'Maya';
+  else if (s.owner === 'zapotec') cul = 'Zapotec';
+  else if (s.owner === 'mixtec') cul = 'Mixtec';
+  else if (s.owner === 'taino') cul = 'Taino';
+  else if (s.owner === 'carib') cul = 'Carib';
+  else if (s.owner === 'muisca') cul = 'Muisca';
+  else if (s.owner === 'chimu') cul = 'Chimu';
+  else if (s.owner === 'cusco') cul = 'Quechua';
+  else if (s.owner === 'tiwanaku') cul = 'Aymara';
+  else if (s.owner === 'amazon') cul = 'Amazonian';
+  else if (s.owner === 'tupi') cul = 'Tupi';
+  else if (s.owner === 'guarani') cul = 'Guarani';
+  else if (s.owner === 'mapuche') cul = 'Mapuche';
+  else if (s.owner === 'tehuelche') cul = 'Patagonian';
+  else if (s.owner === 'ryukyu') cul = 'Ryukyuan';
+  else if (s.owner === 'maldives') cul = 'Dhivehi';
+  else if (s.owner === 'andaman') cul = 'Andamanese';
+  else if (s.owner === 'socotra') cul = 'Arab';
+  else if (['aotearoa', 'tonga', 'hawaii'].includes(s.owner)) cul = 'Polynesian';
+  else if (s.owner === 'siberia') cul = 'Siberian';
+  else if (['poseidonis', 'orichalcum', 'atlas_heg', 'eumelos', 'gadeiros'].includes(s.owner)) cul = 'Atlantean';
+  else if (s.owner === 'mu_empire') cul = 'Mu';
+  else if (s.owner === 'el_dorado') cul = 'ElDoradan';
+  else if (s.owner === 'shambhala') cul = 'Shambhalan';
+  else if (s.owner === 'agartha') cul = 'Agarthan';
+  else if (s.owner === 'latveria') cul = 'Latverian';
+  else if (s.owner === 'graustark') cul = 'Graustarkian';
+  else if (s.owner === 'luggnagg') cul = 'Luggnaggian';
+  else if (s.owner === 'madripoor') cul = 'Madripooran';
+  else if (s.owner === 'westeros_north') cul = 'Northman';
+  else if (s.owner === 'beyond_wall') cul = 'FreeFolk';
+  else if (s.owner === 'riverlands') cul = 'Riverman';
+  else if (s.owner === 'westerlands') cul = 'Westerman';
+  else if (s.owner === 'the_vale') cul = 'Valeman';
+  else if (s.owner === 'crownlands') cul = 'Crownlander';
+  else if (s.owner === 'the_reach') cul = 'Reachman';
+  else if (s.owner === 'stormlands') cul = 'Stormlander';
+  else if (s.owner === 'dorne') cul = 'Dornish';
+  else if (s.owner === 'iron_islands') cul = 'Ironborn';
+  else if (s.owner === 'gondor') cul = 'Gondorian';
+  else if (s.owner === 'rohan') cul = 'Rohirrim';
+  else if (s.owner === 'mordor') cul = 'Mordorim';
+  else if (s.owner === 'eriador_shire') cul = 'Hobbit';
+  else if (s.owner === 'rivendell_misty') cul = 'Noldor';
+  else if (s.owner === 'lothlorien_mirkwood') cul = 'Sindar';
+  else if (s.owner === 'erebor_dale') cul = 'Dwarf';
+  else if (s.owner === 'isengard_dunland') cul = 'Dunlending';
+  else if (s.owner === 'harad_umbar') cul = 'Haradrim';
+  else if (s.owner === 'the_empire') cul = 'Reiklander';
+  else if (s.owner === 'bretonnia') cul = 'Bretonnian';
+  else if (s.owner === 'sylvania') cul = 'Sylvanian';
+  else if (s.owner === 'kislev') cul = 'Kislevite';
+  else if (s.owner === 'dwarfs_wem') cul = 'Dawi';
+  else if (s.owner === 'greenskins') cul = 'Orc';
+  else if (s.owner === 'estalia_tilea') cul = 'Tilean';
+  else if (s.owner === 'norsca') cul = 'Norscan';
 
   // Compact Voronoi cell polygon
   const cellPoly = cells[i].map(([vx, vy]) => [Number(vx.toFixed(1)), Number(vy.toFixed(1))]);
@@ -2297,6 +2874,15 @@ const makeSvgGroup = (landId, clipId, withLakes = false) => {
 };
 const svgSeaLanes = seaLanes.map(([a, b, kind]) => {
   const pa = provinces[a], pb = provinces[b];
+  if (kind === 'wrap') {
+    const west = pa.x < pb.x ? pa : pb;
+    const east = pa.x < pb.x ? pb : pa;
+    const my = (west.y + east.y) * 0.5;
+    return `<line x1="${west.x}" y1="${west.y}" x2="0" y2="${my}" stroke="#a8dcf0" stroke-width="1.6" stroke-dasharray="5,3"/><line x1="${MAP_W}" y1="${my}" x2="${east.x}" y2="${east.y}" stroke="#a8dcf0" stroke-width="1.6" stroke-dasharray="5,3"/>`;
+  }
+  if (kind === 'caravan') {
+    return `<line x1="${pa.x}" y1="${pa.y}" x2="${pb.x}" y2="${pb.y}" stroke="#f2c464" stroke-width="1.5" stroke-opacity="0.88" stroke-dasharray="4,3"/>`;
+  }
   if (kind === 'strait') {
     return `<line x1="${pa.x}" y1="${pa.y}" x2="${pb.x}" y2="${pb.y}" stroke="#f2dfb3" stroke-width="1.4" stroke-dasharray="3,2"/>`;
   }
@@ -2305,7 +2891,7 @@ const svgSeaLanes = seaLanes.map(([a, b, kind]) => {
   return `<path d="M ${pa.x} ${pa.y} Q ${mx} ${my} ${pb.x} ${pb.y}" fill="none" stroke="#f2dfb3" stroke-width="1.4" stroke-opacity="0.75" stroke-dasharray="6,4"/>`;
 }).join('\n');
 const svgDefs = LANDMASS_META.map(lm => `<clipPath id="${lm.key}"><polygon points="${lm.poly.map(v => v.join(',')).join(' ')}"/></clipPath>`).join('\n    ');
-const svgGroups = LANDMASS_META.map(lm => makeSvgGroup(lm.id, lm.key, lm.id === 0)).join('\n  ');
+const svgGroups = LANDMASS_META.map(lm => makeSvgGroup(lm.id, lm.key, lm.id === 0 || lm.id === 35)).join('\n  ');
 const svgOutlines = LANDMASS_META.map(lm => `<polygon points="${lm.poly.map(v => v.join(',')).join(' ')}" fill="none" stroke="#140c06" stroke-width="${lm.id === 0 ? 2.2 : 1.8}"/>`).join('\n  ');
 const svgCaps = activeKingdoms.map(k => {
   const plist = provinces.filter(p => p.owner === k.id);
