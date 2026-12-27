@@ -5373,12 +5373,12 @@ const UNIT_ORDER = ['spear', 'sword', 'archer', 'lcab', 'hcab', 'elephant'];
 // EU4-inspired Technology & Traditions Tree (3 branches x 6 tiers)
 const TECHS = {
   adm: [
-    { tier: 1, name: 'Khasra Land Surveys', cost: 180, year: 1105, effect: '+10% Tax Income' },
-    { tier: 2, name: 'Stone Stepwells', cost: 240, year: 1120, effect: '+15% Supply & -10% Build Cost' },
-    { tier: 3, name: 'Royal Mint Standards', cost: 310, year: 1138, effect: '+15% Tax & -15% Core Cost' },
-    { tier: 4, name: 'Provincial Mandalas', cost: 380, year: 1156, effect: '-20% Autonomy & +1 Unrest reduction' },
-    { tier: 5, name: 'Dharmic / Sharia Codes', cost: 450, year: 1174, effect: '+1 ADM/turn & -20% Stability Cost' },
-    { tier: 6, name: 'Grand Imperial Chancellery', cost: 520, year: 1190, effect: '+20% Tax & +25% Governing Cap' },
+    { tier: 1, name: 'Khasra Land Surveys', cost: 180, year: 1105, effect: '+10% Tax Income & +250 Gov Cap' },
+    { tier: 2, name: 'Stone Stepwells', cost: 240, year: 1120, effect: '+15% Supply, -10% Build Cost & +250 Gov Cap' },
+    { tier: 3, name: 'Royal Mint Standards', cost: 310, year: 1138, effect: '+15% Tax, -15% Core Cost & +250 Gov Cap' },
+    { tier: 4, name: 'Provincial Mandalas', cost: 380, year: 1156, effect: '-20% Autonomy, -1.2 Unrest & +250 Gov Cap' },
+    { tier: 5, name: 'Dharmic / Sharia Codes', cost: 450, year: 1174, effect: '+1 ADM/turn, -20% Stab Cost & +250 Gov Cap' },
+    { tier: 6, name: 'Grand Imperial Chancellery', cost: 520, year: 1190, effect: '+20% Tax, +250 Gov Cap & +25% Governing Cap' },
   ],
   dip: [
     { tier: 1, name: 'Coastal Dhow Guilds', cost: 180, year: 1105, effect: '+15% Trade Income' },
@@ -7060,9 +7060,16 @@ function checkVictory(state) {
   return null;
 }
 
-function getEmpireOverextension(provCount) {
-  if (provCount <= EMPIRE_OVEREXT_THRESHOLD) return 0;
-  return provCount - EMPIRE_OVEREXT_THRESHOLD;
+function getGoverningCap(k = null) {
+  const adm = k?.tech?.adm || 0;
+  const base = EMPIRE_OVEREXT_THRESHOLD + adm * 250;
+  return adm >= 6 ? Math.round(base * 1.25) : base;
+}
+
+function getEmpireOverextension(provCount, k = null) {
+  const cap = getGoverningCap(k);
+  if (provCount <= cap) return 0;
+  return provCount - cap;
 }
 
 function calcKingdomScore(state, kid) {
@@ -9127,9 +9134,10 @@ function pacifyGovernors(state, kid, method = 'gold') {
   const k = state.kingdoms[kid];
   if (!k || !k.alive) return { ok: false, msg: 'Invalid realm.' };
   const provCount = getKingdomProvinces(state, kid).length;
-  const overext = getEmpireOverextension(provCount);
+  const cap = getGoverningCap(k);
+  const overext = getEmpireOverextension(provCount, k);
   if (overext <= 0 && (k.govDisloyalty || 0) <= 0) {
-    return { ok: false, msg: `Governors are fully loyal (crisis applies above ${EMPIRE_OVEREXT_THRESHOLD} provs).` };
+    return { ok: false, msg: `Governors are fully loyal (crisis applies above ${cap.toLocaleString()} provs).` };
   }
   if (method === 'gold') {
     const cost = 90 + Math.round(overext * 0.6);
@@ -9158,9 +9166,10 @@ function tickSuccessionAndGovernors(state, ownedMap = null) {
     k.rulerAge = (k.rulerAge || 32) + 1;
     k.reignYears = (k.reignYears || 1) + 1;
     const owned = ownedMap ? (ownedMap.get(k.id) || []) : getKingdomProvinces(state, k.id);
-    const overext = getEmpireOverextension(owned.length);
+    const govCap = getGoverningCap(k);
+    const overext = getEmpireOverextension(owned.length, k);
 
-    // 1. Disloyal Governor Accumulation (empires > 250 provinces)
+    // 1. Disloyal Governor Accumulation (empires above ADM-scaled governing cap)
     if (overext > 0) {
       let drift = 2.0 + Math.min(8, overext * 0.045);
       drift += k.stab < 0 ? Math.abs(k.stab) * 2.5 : -k.stab * 0.6;
@@ -9212,7 +9221,7 @@ function tickSuccessionAndGovernors(state, ownedMap = null) {
             id: `succ_crisis_${state.year}`,
             isHistorical: true,
             title: 'Imperial Succession Crisis',
-            text: `${k.title} ${oldRuler} has passed! With ${owned.length} provinces straining the realm beyond ${EMPIRE_OVEREXT_THRESHOLD}, distant amirs and satraps challenge the accession of ${heir}.`,
+            text: `${k.title} ${oldRuler} has passed! With ${owned.length} provinces straining the realm beyond ${govCap.toLocaleString()} governing cap, distant amirs and satraps challenge the accession of ${heir}.`,
             options: [
               { label: `Crown ${heir} & accept frontier loss (-1 Stab, +12% Disloyalty, ${secede} provs secede)`, effect: { stab: -1, govDisloyalty: 12, secedeCount: secede } },
               { label: `Pay accession donatives to the amirs (-${bribe}g, -12% Disloyalty, +6 Prestige)`, effect: { gold: -bribe, govDisloyalty: -12, prestige: 6 } },
@@ -14042,6 +14051,7 @@ function bootMandalaGame(mapData) {
 
   function renderCampaignHUD() {
     const k = state.kingdoms[state.playerId];
+    const govCap = getGoverningCap(k);
     const eco = calcEconomy(state, state.playerId);
     const isMonsoon = state.turnsPerYear === 4 && state.seasonIdx === 1;
     const myWars = state.wars.filter(w => w.attackers.includes(k.id) || w.defenders.includes(k.id));
@@ -14082,8 +14092,8 @@ function bootMandalaGame(mapData) {
             <span class="lbl">Stab</span><span class="val">${k.stab >= 0 ? '+' : ''}${k.stab}</span>
             <span class="lbl" style="margin-left:4px;">Prs</span><span class="val">${Math.round(k.prestige)}</span>
           </div>
-          ${(eco.provCount > EMPIRE_OVEREXT_THRESHOLD || (k.govDisloyalty || 0) > 0) ? `
-            <div class="res-pill" title="Governor Loyalty (empires over ${EMPIRE_OVEREXT_THRESHOLD} provs face succession & satrap revolts)">
+          ${(eco.provCount > govCap || (k.govDisloyalty || 0) > 0) ? `
+            <div class="res-pill" title="Governor Loyalty (empires over ${govCap.toLocaleString()} provs face succession & satrap revolts; raised by ADM tech)">
               <span class="lbl">Satraps</span>
               <span class="val" style="color:${(k.govDisloyalty || 0) >= 60 ? '#ff8b78' : ((k.govDisloyalty || 0) >= 35 ? '#f5cf6e' : '#7ae09d')}">${Math.round(100 - (k.govDisloyalty || 0))}%</span>
             </div>
@@ -14569,6 +14579,7 @@ function bootMandalaGame(mapData) {
 
   function renderCourtModal() {
     const k = state.kingdoms[state.playerId];
+    const govCap = getGoverningCap(k);
     const nodes = computeTradeNodes(state);
     const eco = calcEconomy(state, k.id, nodes);
     const b = getKingdomBonuses(k);
@@ -14611,15 +14622,15 @@ function bootMandalaGame(mapData) {
             </div>
             <div style="border-top:1px solid rgba(110,82,46,0.2);padding-top:6px;display:flex;flex-direction:column;gap:5px;">
               <div style="font-size:11px;display:flex;justify-content:space-between;">
-                <span><b>Satrap / Governor Loyalty</b> (${eco.provCount}/${EMPIRE_OVEREXT_THRESHOLD} cap)</span>
+                <span><b>Satrap / Governor Loyalty</b> (${eco.provCount}/${govCap.toLocaleString()} cap)</span>
                 <b style="color:${(k.govDisloyalty||0)>=60?'#9c2b24':((k.govDisloyalty||0)>=35?'#9c6b17':'#2b6e4e')}">${Math.round(100 - (k.govDisloyalty||0))}% Loyal</b>
               </div>
-              ${(eco.provCount > EMPIRE_OVEREXT_THRESHOLD || (k.govDisloyalty || 0) > 0) ? `
+              ${(eco.provCount > govCap || (k.govDisloyalty || 0) > 0) ? `
                 <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                  <button class="btn btn-sm btn-parch" id="btn-pac-gold">Imperial Stipends (${90 + Math.round(getEmpireOverextension(eco.provCount) * 0.6)}g)</button>
+                  <button class="btn btn-sm btn-parch" id="btn-pac-gold">Imperial Stipends (${90 + Math.round(getEmpireOverextension(eco.provCount, k) * 0.6)}g)</button>
                   <button class="btn btn-sm btn-parch" id="btn-pac-adm">Rotate Governors (65 ADM)</button>
                 </div>
-              ` : `<div style="font-size:10px;color:var(--ink-soft);">Regional governors remain obedient while realm stays at or below ${EMPIRE_OVEREXT_THRESHOLD} provinces.</div>`}
+              ` : `<div style="font-size:10px;color:var(--ink-soft);">Regional governors remain obedient while realm stays at or below ${govCap.toLocaleString()} provinces (raise cap via ADM tech).</div>`}
             </div>
           </div>
         </div>

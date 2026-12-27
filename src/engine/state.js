@@ -975,9 +975,16 @@ export function checkVictory(state) {
   return null;
 }
 
-export function getEmpireOverextension(provCount) {
-  if (provCount <= EMPIRE_OVEREXT_THRESHOLD) return 0;
-  return provCount - EMPIRE_OVEREXT_THRESHOLD;
+export function getGoverningCap(k = null) {
+  const adm = k?.tech?.adm || 0;
+  const base = EMPIRE_OVEREXT_THRESHOLD + adm * 250;
+  return adm >= 6 ? Math.round(base * 1.25) : base;
+}
+
+export function getEmpireOverextension(provCount, k = null) {
+  const cap = getGoverningCap(k);
+  if (provCount <= cap) return 0;
+  return provCount - cap;
 }
 
 export function calcKingdomScore(state, kid) {

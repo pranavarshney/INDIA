@@ -8,7 +8,7 @@ import {
 } from '../engine/constants.js';
 import {
   calcEconomy, calcKingdomScore, classifyRealmRegion, computeTradeNodes, createBaseCampaign,
-  estimateProvinceIncome, getActiveWarBetween, getDateLabel, getEmpireOverextension, getKingdomBonuses,
+  estimateProvinceIncome, getActiveWarBetween, getDateLabel, getEmpireOverextension, getGoverningCap, getKingdomBonuses,
   getKingdomProvinces, recomputeWarScore, refreshSacredBonuses, supplyLimitForProvince, totalSoldiers,
 } from '../engine/state.js';
 import {
@@ -1010,6 +1010,7 @@ export function bootMandalaGame(mapData) {
 
   function renderCampaignHUD() {
     const k = state.kingdoms[state.playerId];
+    const govCap = getGoverningCap(k);
     const eco = calcEconomy(state, state.playerId);
     const isMonsoon = state.turnsPerYear === 4 && state.seasonIdx === 1;
     const myWars = state.wars.filter(w => w.attackers.includes(k.id) || w.defenders.includes(k.id));
@@ -1050,8 +1051,8 @@ export function bootMandalaGame(mapData) {
             <span class="lbl">Stab</span><span class="val">${k.stab >= 0 ? '+' : ''}${k.stab}</span>
             <span class="lbl" style="margin-left:4px;">Prs</span><span class="val">${Math.round(k.prestige)}</span>
           </div>
-          ${(eco.provCount > EMPIRE_OVEREXT_THRESHOLD || (k.govDisloyalty || 0) > 0) ? `
-            <div class="res-pill" title="Governor Loyalty (empires over ${EMPIRE_OVEREXT_THRESHOLD} provs face succession & satrap revolts)">
+          ${(eco.provCount > govCap || (k.govDisloyalty || 0) > 0) ? `
+            <div class="res-pill" title="Governor Loyalty (empires over ${govCap.toLocaleString()} provs face succession & satrap revolts; raised by ADM tech)">
               <span class="lbl">Satraps</span>
               <span class="val" style="color:${(k.govDisloyalty || 0) >= 60 ? '#ff8b78' : ((k.govDisloyalty || 0) >= 35 ? '#f5cf6e' : '#7ae09d')}">${Math.round(100 - (k.govDisloyalty || 0))}%</span>
             </div>
@@ -1537,6 +1538,7 @@ export function bootMandalaGame(mapData) {
 
   function renderCourtModal() {
     const k = state.kingdoms[state.playerId];
+    const govCap = getGoverningCap(k);
     const nodes = computeTradeNodes(state);
     const eco = calcEconomy(state, k.id, nodes);
     const b = getKingdomBonuses(k);
@@ -1579,15 +1581,15 @@ export function bootMandalaGame(mapData) {
             </div>
             <div style="border-top:1px solid rgba(110,82,46,0.2);padding-top:6px;display:flex;flex-direction:column;gap:5px;">
               <div style="font-size:11px;display:flex;justify-content:space-between;">
-                <span><b>Satrap / Governor Loyalty</b> (${eco.provCount}/${EMPIRE_OVEREXT_THRESHOLD} cap)</span>
+                <span><b>Satrap / Governor Loyalty</b> (${eco.provCount}/${govCap.toLocaleString()} cap)</span>
                 <b style="color:${(k.govDisloyalty||0)>=60?'#9c2b24':((k.govDisloyalty||0)>=35?'#9c6b17':'#2b6e4e')}">${Math.round(100 - (k.govDisloyalty||0))}% Loyal</b>
               </div>
-              ${(eco.provCount > EMPIRE_OVEREXT_THRESHOLD || (k.govDisloyalty || 0) > 0) ? `
+              ${(eco.provCount > govCap || (k.govDisloyalty || 0) > 0) ? `
                 <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                  <button class="btn btn-sm btn-parch" id="btn-pac-gold">Imperial Stipends (${90 + Math.round(getEmpireOverextension(eco.provCount) * 0.6)}g)</button>
+                  <button class="btn btn-sm btn-parch" id="btn-pac-gold">Imperial Stipends (${90 + Math.round(getEmpireOverextension(eco.provCount, k) * 0.6)}g)</button>
                   <button class="btn btn-sm btn-parch" id="btn-pac-adm">Rotate Governors (65 ADM)</button>
                 </div>
-              ` : `<div style="font-size:10px;color:var(--ink-soft);">Regional governors remain obedient while realm stays at or below ${EMPIRE_OVEREXT_THRESHOLD} provinces.</div>`}
+              ` : `<div style="font-size:10px;color:var(--ink-soft);">Regional governors remain obedient while realm stays at or below ${govCap.toLocaleString()} provinces (raise cap via ADM tech).</div>`}
             </div>
           </div>
         </div>

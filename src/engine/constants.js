@@ -285,12 +285,12 @@ export const UNIT_ORDER = ['spear', 'sword', 'archer', 'lcab', 'hcab', 'elephant
 // EU4-inspired Technology & Traditions Tree (3 branches x 6 tiers)
 export const TECHS = {
   adm: [
-    { tier: 1, name: 'Khasra Land Surveys', cost: 180, year: 1105, effect: '+10% Tax Income' },
-    { tier: 2, name: 'Stone Stepwells', cost: 240, year: 1120, effect: '+15% Supply & -10% Build Cost' },
-    { tier: 3, name: 'Royal Mint Standards', cost: 310, year: 1138, effect: '+15% Tax & -15% Core Cost' },
-    { tier: 4, name: 'Provincial Mandalas', cost: 380, year: 1156, effect: '-20% Autonomy & +1 Unrest reduction' },
-    { tier: 5, name: 'Dharmic / Sharia Codes', cost: 450, year: 1174, effect: '+1 ADM/turn & -20% Stability Cost' },
-    { tier: 6, name: 'Grand Imperial Chancellery', cost: 520, year: 1190, effect: '+20% Tax & +25% Governing Cap' },
+    { tier: 1, name: 'Khasra Land Surveys', cost: 180, year: 1105, effect: '+10% Tax Income & +250 Gov Cap' },
+    { tier: 2, name: 'Stone Stepwells', cost: 240, year: 1120, effect: '+15% Supply, -10% Build Cost & +250 Gov Cap' },
+    { tier: 3, name: 'Royal Mint Standards', cost: 310, year: 1138, effect: '+15% Tax, -15% Core Cost & +250 Gov Cap' },
+    { tier: 4, name: 'Provincial Mandalas', cost: 380, year: 1156, effect: '-20% Autonomy, -1.2 Unrest & +250 Gov Cap' },
+    { tier: 5, name: 'Dharmic / Sharia Codes', cost: 450, year: 1174, effect: '+1 ADM/turn, -20% Stab Cost & +250 Gov Cap' },
+    { tier: 6, name: 'Grand Imperial Chancellery', cost: 520, year: 1190, effect: '+20% Tax, +250 Gov Cap & +25% Governing Cap' },
   ],
   dip: [
     { tier: 1, name: 'Coastal Dhow Guilds', cost: 180, year: 1105, effect: '+15% Trade Income' },

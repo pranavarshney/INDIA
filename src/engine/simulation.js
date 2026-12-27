@@ -10,7 +10,7 @@ import {
 } from './battle.js';
 import {
   areEnemies, calcEconomy, checkVictory, clamp, classifyRealmRegion, computeTradeNodes,
-  emptyUnits, getActiveWarBetween, getDateLabel, getEmpireOverextension, getKingdomBonuses,
+  emptyUnits, getActiveWarBetween, getDateLabel, getEmpireOverextension, getGoverningCap, getKingdomBonuses,
   getKingdomProvinces, getNeighbors, makeGeneral, pick, recomputeWarScore, refreshSacredBonuses, supplyLimitForProvince, totalSoldiers,
 } from './state.js';
 
@@ -1281,9 +1281,10 @@ export function pacifyGovernors(state, kid, method = 'gold') {
   const k = state.kingdoms[kid];
   if (!k || !k.alive) return { ok: false, msg: 'Invalid realm.' };
   const provCount = getKingdomProvinces(state, kid).length;
-  const overext = getEmpireOverextension(provCount);
+  const cap = getGoverningCap(k);
+  const overext = getEmpireOverextension(provCount, k);
   if (overext <= 0 && (k.govDisloyalty || 0) <= 0) {
-    return { ok: false, msg: `Governors are fully loyal (crisis applies above ${EMPIRE_OVEREXT_THRESHOLD} provs).` };
+    return { ok: false, msg: `Governors are fully loyal (crisis applies above ${cap.toLocaleString()} provs).` };
   }
   if (method === 'gold') {
     const cost = 90 + Math.round(overext * 0.6);
@@ -1312,9 +1313,10 @@ function tickSuccessionAndGovernors(state, ownedMap = null) {
     k.rulerAge = (k.rulerAge || 32) + 1;
     k.reignYears = (k.reignYears || 1) + 1;
     const owned = ownedMap ? (ownedMap.get(k.id) || []) : getKingdomProvinces(state, k.id);
-    const overext = getEmpireOverextension(owned.length);
+    const govCap = getGoverningCap(k);
+    const overext = getEmpireOverextension(owned.length, k);
 
-    // 1. Disloyal Governor Accumulation (empires > 250 provinces)
+    // 1. Disloyal Governor Accumulation (empires above ADM-scaled governing cap)
     if (overext > 0) {
       let drift = 2.0 + Math.min(8, overext * 0.045);
       drift += k.stab < 0 ? Math.abs(k.stab) * 2.5 : -k.stab * 0.6;
@@ -1366,7 +1368,7 @@ function tickSuccessionAndGovernors(state, ownedMap = null) {
             id: `succ_crisis_${state.year}`,
             isHistorical: true,
             title: 'Imperial Succession Crisis',
-            text: `${k.title} ${oldRuler} has passed! With ${owned.length} provinces straining the realm beyond ${EMPIRE_OVEREXT_THRESHOLD}, distant amirs and satraps challenge the accession of ${heir}.`,
+            text: `${k.title} ${oldRuler} has passed! With ${owned.length} provinces straining the realm beyond ${govCap.toLocaleString()} governing cap, distant amirs and satraps challenge the accession of ${heir}.`,
             options: [
               { label: `Crown ${heir} & accept frontier loss (-1 Stab, +12% Disloyalty, ${secede} provs secede)`, effect: { stab: -1, govDisloyalty: 12, secedeCount: secede } },
               { label: `Pay accession donatives to the amirs (-${bribe}g, -12% Disloyalty, +6 Prestige)`, effect: { gold: -bribe, govDisloyalty: -12, prestige: 6 } },
