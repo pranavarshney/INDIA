@@ -99,13 +99,13 @@ const _MAPMODE_ID = {
 const _VERTEX_SHADER = `
   uniform sampler2D uTerrainTex;
   uniform float uDispScale;
-  varying vec2 vUv;
-  varying float vHeight;
-  varying vec3 vWorldPos;
+  out vec2 vUv;
+  out float vHeight;
+  out vec3 vWorldPos;
 
   void main() {
     vUv = uv;
-    vec4 terr = texture2D(uTerrainTex, uv);
+    vec4 terr = texture(uTerrainTex, uv);
     float h = terr.b;
     vHeight = h;
     vec3 displaced = position;
@@ -118,6 +118,7 @@ const _VERTEX_SHADER = `
 
 const _FRAGMENT_SHADER = `
   precision highp float;
+  precision highp int;
 
   uniform sampler2D uPickMap;
   uniform sampler2D uColorLUT;
@@ -129,15 +130,20 @@ const _FRAGMENT_SHADER = `
   uniform float uZoom;
   uniform int uMapMode;
   uniform int uIsCustom;
+  uniform float uRealmHighlight;
   uniform vec3 uSunDir;
   uniform vec3 uCamPos;
 
-  varying vec2 vUv;
-  varying float vHeight;
-  varying vec3 vWorldPos;
+  in vec2 vUv;
+  in float vHeight;
+  in vec3 vWorldPos;
+
+  out vec4 fragColor;
 
   float decodeId(vec2 uv) {
-    vec4 c = texture2D(uPickMap, clamp(uv, 0.0, 1.0));
+    ivec2 sz = textureSize(uPickMap, 0);
+    ivec2 coord = clamp(ivec2(floor(clamp(uv, 0.0, 1.0) * vec2(sz))), ivec2(0), sz - ivec2(1));
+    vec4 c = texelFetch(uPickMap, coord, 0);
     if (c.a < 0.5) return 0.0;
     float r = floor(c.r * 255.0 + 0.5);
     float g = floor(c.g * 255.0 + 0.5);
@@ -145,14 +151,23 @@ const _FRAGMENT_SHADER = `
     return r * 65536.0 + g * 256.0 + b;
   }
 
-  vec2 lutUV(float idx) {
-    float x = mod(idx, 128.0);
-    float y = floor(idx / 128.0);
-    return vec2((x + 0.5) / 128.0, (y + 0.5) / 64.0);
+  ivec2 lutCoord(float idx) {
+    int i = clamp(int(floor(idx + 0.5)), 0, 8191);
+    return ivec2(i & 127, i >> 7);
   }
 
   bool hasFlag(float flagByte, float bitVal) {
     return mod(floor(flagByte / bitVal + 0.001), 2.0) >= 1.0;
+  }
+
+  float decodeOwner(vec4 lutColor, vec4 lutOwner) {
+    float lo = floor(lutOwner.a * 255.0 + 0.5);
+    float hi = floor(floor(lutColor.a * 255.0 + 0.5) / 64.0 + 0.001);
+    return lo + hi * 256.0;
+  }
+
+  float decodeOwnerAt(ivec2 coord) {
+    return decodeOwner(texelFetch(uColorLUT, coord, 0), texelFetch(uOwnerLUT, coord, 0));
   }
 
   float hash21(vec2 p) {
@@ -168,7 +183,7 @@ const _FRAGMENT_SHADER = `
 
   void main() {
     float id = decodeId(vUv);
-    vec4 terr = texture2D(uTerrainTex, vUv);
+    vec4 terr = texture(uTerrainTex, vUv);
     float coastDist = terr.a; // 0 = shore, 1 = deep ocean
     vec3 sun = normalize(uSunDir);
 
@@ -235,19 +250,19 @@ const _FRAGMENT_SHADER = `
       float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
       col = mix(cAbyss, col, smoothstep(0.0, 0.038, edgeDist));
 
-      gl_FragColor = vec4(col, 1.0);
+      fragColor = vec4(col, 1.0);
       return;
     }
 
     // -----------------------------------------------------------------------
     // LANDMASSES — Paradox LUT Fills, 3D Hillshading, EU4 Inner Borders
     // -----------------------------------------------------------------------
-    vec2 myLutUv = lutUV(id);
-    vec4 lut1 = texture2D(uColorLUT, myLutUv);
-    vec4 lut2 = texture2D(uOwnerLUT, myLutUv);
+    ivec2 myLutCoord = lutCoord(id);
+    vec4 lut1 = texelFetch(uColorLUT, myLutCoord, 0);
+    vec4 lut2 = texelFetch(uOwnerLUT, myLutCoord, 0);
     vec3 fillCol = lut1.rgb;
     float flags = floor(lut1.a * 255.0 + 0.5);
-    float myOwner = floor(lut2.a * 255.0 + 0.5);
+    float myOwner = decodeOwner(lut1, lut2);
     vec3 occCol = lut2.rgb;
 
     bool isOccupied = hasFlag(flags, 1.0);
@@ -313,10 +328,10 @@ const _FRAGMENT_SHADER = `
     bool provDiff = (abs(nR - id) > 0.5) || (abs(nL - id) > 0.5) || (abs(nU - id) > 0.5) || (abs(nD - id) > 0.5);
     bool coastDiff = (nR < 0.5) || (nL < 0.5) || (nU < 0.5) || (nD < 0.5);
 
-    float oR = nR >= 0.5 ? floor(texture2D(uOwnerLUT, lutUV(nR)).a * 255.0 + 0.5) : -1.0;
-    float oL = nL >= 0.5 ? floor(texture2D(uOwnerLUT, lutUV(nL)).a * 255.0 + 0.5) : -1.0;
-    float oU = nU >= 0.5 ? floor(texture2D(uOwnerLUT, lutUV(nU)).a * 255.0 + 0.5) : -1.0;
-    float oD = nD >= 0.5 ? floor(texture2D(uOwnerLUT, lutUV(nD)).a * 255.0 + 0.5) : -1.0;
+    float oR = nR >= 0.5 ? decodeOwnerAt(lutCoord(nR)) : -1.0;
+    float oL = nL >= 0.5 ? decodeOwnerAt(lutCoord(nL)) : -1.0;
+    float oU = nU >= 0.5 ? decodeOwnerAt(lutCoord(nU)) : -1.0;
+    float oD = nD >= 0.5 ? decodeOwnerAt(lutCoord(nD)) : -1.0;
 
     bool ownerDiff = (oR > 0.0 && abs(oR - myOwner) > 0.5)
                   || (oL > 0.0 && abs(oL - myOwner) > 0.5)
@@ -348,11 +363,13 @@ const _FRAGMENT_SHADER = `
       } else if (abs(nid - id) > 0.5) {
         if (isSelected) selProx += 0.25;
         if (isHovered) hovProx += 0.22;
-        vec2 nUv = lutUV(nid);
-        float nOwn = floor(texture2D(uOwnerLUT, nUv).a * 255.0 + 0.5);
+        ivec2 nCoord = lutCoord(nid);
+        vec4 nLut1 = texelFetch(uColorLUT, nCoord, 0);
+        vec4 nLut2 = texelFetch(uOwnerLUT, nCoord, 0);
+        float nOwn = decodeOwner(nLut1, nLut2);
         if (abs(nOwn - myOwner) > 0.5) {
           intlProx += 0.22;
-          float nFlags = floor(texture2D(uColorLUT, nUv).a * 255.0 + 0.5);
+          float nFlags = floor(nLut1.a * 255.0 + 0.5);
           bool nWar = hasFlag(nFlags, 16.0);
           bool nPlr = hasFlag(nFlags, 8.0);
           if ((isPlayer && nWar) || (isWarEnemy && nPlr)) {
@@ -368,10 +385,10 @@ const _FRAGMENT_SHADER = `
     float o3U = decodeId(vUv + vec2(0.0, t3.y));
     float o3D = decodeId(vUv - vec2(0.0, t3.y));
     float softIntl = 0.0;
-    if (o3R >= 0.5 && abs(floor(texture2D(uOwnerLUT, lutUV(o3R)).a * 255.0 + 0.5) - myOwner) > 0.5) softIntl += 0.22;
-    if (o3L >= 0.5 && abs(floor(texture2D(uOwnerLUT, lutUV(o3L)).a * 255.0 + 0.5) - myOwner) > 0.5) softIntl += 0.22;
-    if (o3U >= 0.5 && abs(floor(texture2D(uOwnerLUT, lutUV(o3U)).a * 255.0 + 0.5) - myOwner) > 0.5) softIntl += 0.22;
-    if (o3D >= 0.5 && abs(floor(texture2D(uOwnerLUT, lutUV(o3D)).a * 255.0 + 0.5) - myOwner) > 0.5) softIntl += 0.22;
+    if (o3R >= 0.5 && abs(decodeOwnerAt(lutCoord(o3R)) - myOwner) > 0.5) softIntl += 0.22;
+    if (o3L >= 0.5 && abs(decodeOwnerAt(lutCoord(o3L)) - myOwner) > 0.5) softIntl += 0.22;
+    if (o3U >= 0.5 && abs(decodeOwnerAt(lutCoord(o3U)) - myOwner) > 0.5) softIntl += 0.22;
+    if (o3D >= 0.5 && abs(decodeOwnerAt(lutCoord(o3D)) - myOwner) > 0.5) softIntl += 0.22;
 
     float innerGlow = clamp(intlProx + softIntl * 0.65, 0.0, 1.0);
     if (uMapMode != 1) {
@@ -381,10 +398,18 @@ const _FRAGMENT_SHADER = `
     // Gentle shaded coastline inner edge
     col = mix(col, col * 0.76, clamp(coastProx, 0.0, 1.0) * 0.42);
 
-    // Player gold inner rim (Political & Diplomacy modes)
+    // Player gold inner rim (Political & Diplomacy modes; boosted while Wall of Light active)
     if (isPlayer && (uMapMode == 0 || uMapMode == 6) && innerGlow > 0.05) {
-      float goldRim = clamp(intlProx * 1.25, 0.0, 1.0);
-      col = mix(col, vec3(0.98, 0.86, 0.45), goldRim * 0.56);
+      float goldRim = clamp(intlProx * (1.25 + uRealmHighlight * 0.45), 0.0, 1.0);
+      float rimPulse = uRealmHighlight > 0.5 ? (0.86 + 0.14 * sin(uTime * 2.8)) : 1.0;
+      float rimStrength = mix(0.56, 0.86 * rimPulse, uRealmHighlight);
+      col = mix(col, vec3(1.0, 0.89, 0.48), goldRim * rimStrength);
+    }
+    // Extra golden inner rim on player coastlines while Wall of Light is active
+    if (isPlayer && uRealmHighlight > 0.5 && coastProx > 0.05 && (uMapMode == 0 || uMapMode == 6)) {
+      float coastRim = clamp(coastProx * 1.45, 0.0, 1.0);
+      float rimPulse = 0.86 + 0.14 * sin(uTime * 2.8);
+      col = mix(col, vec3(1.0, 0.90, 0.52), coastRim * 0.58 * rimPulse);
     }
 
     // Animated crimson war-frontier glow ribbon
@@ -436,7 +461,55 @@ const _FRAGMENT_SHADER = `
     float distFade = clamp(length(uCamPos - vWorldPos) / 6800.0, 0.0, 1.0);
     col = mix(col, vec3(0.84, 0.82, 0.78), distFade * 0.08 * smoothstep(0.5, 1.0, h));
 
-    gl_FragColor = vec4(col, 1.0);
+    fragColor = vec4(col, 1.0);
+  }
+`;
+
+const _WALL_VERTEX_SHADER = `
+  out vec2 vUv;
+  out vec3 vWorldPos;
+
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const _WALL_FRAGMENT_SHADER = `
+  precision highp float;
+
+  uniform float uTime;
+  uniform vec3 uRealmColor;
+
+  in vec2 vUv;
+  in vec3 vWorldPos;
+
+  out vec4 fragColor;
+
+  void main() {
+    float h = vUv.y; // 0 = terrain base, 1 = top crest
+    // Luminous golden seam gripping the exact border & coastline
+    float baseLine = exp(-h * 11.0) * 0.92;
+    // Tall soft translucent curtain fading smoothly skyward
+    float midGlow = pow(max(0.0, 1.0 - h), 1.65) * 0.62;
+
+    // Continuous shimmering vertical pillars & upward-drifting light waves
+    float s1 = 0.62 + 0.38 * sin(vUv.x * 2.6 + uTime * 1.9);
+    float s2 = 0.70 + 0.30 * sin(vUv.x * -4.3 + uTime * 2.7 + h * 5.2);
+    float rise = 0.78 + 0.22 * sin(h * 14.0 - uTime * 3.6 + vUv.x * 1.8);
+    float shimmer = s1 * s2 * rise;
+
+    float topFade = smoothstep(1.0, 0.45, h);
+    float alpha = clamp((baseLine + midGlow * shimmer) * topFade, 0.0, 0.92);
+
+    vec3 goldCore = vec3(1.0, 0.88, 0.44);
+    vec3 realmTint = mix(goldCore, uRealmColor, 0.38);
+    vec3 col = mix(goldCore, realmTint, smoothstep(0.0, 0.48, h));
+
+    // Three.js AdditiveBlending uses SRC_ALPHA, ONE -> avoid pre-multiplying alpha
+    fragColor = vec4(col, alpha);
   }
 `;
 
@@ -510,15 +583,22 @@ export class AtlasRenderer {
     this.ctx = this.overlayCanvas.getContext('2d');
 
     // 4. Initialize Three.js WebGL2 Renderer, Scene, Camera, LUT Textures & ShaderMaterial
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = Math.min(1.5, window.devicePixelRatio || 1);
     this.width = 800;
     this.height = 600;
+    this.wallHeight = 38.0;
+    this._wallKey = '';
     this._initThree();
 
     // Kingdom largest-landmass label cache
     this._realmGeoKey = '';
     this._realmLabelCache = [];
     this._lutKey = '';
+    this._overlayKey = '';
+    this._forceOverlay = true;
+    this._hadOverlayFX = false;
+    this._armyBannerRects = [];
+    this._moveTargetPts = [];
     this._lastHoverId = -999;
     this._lastSelId = -999;
     this._lastPeaceKey = '';
@@ -889,7 +969,7 @@ export class AtlasRenderer {
       antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
     });
     this.renderer.setClearColor(0x11283b, 1);
     this.renderer.setPixelRatio(this.dpr);
@@ -969,6 +1049,7 @@ export class AtlasRenderer {
       uZoom: { value: 1.0 },
       uMapMode: { value: 0 },
       uIsCustom: { value: 0 },
+      uRealmHighlight: { value: 0.0 },
       uDispScale: { value: this.dispScale },
       uSunDir: { value: new THREE.Vector3(-0.62, 0.62, 0.48).normalize() },
       uCamPos: { value: new THREE.Vector3(W * 0.5, H * 0.5, 2000) },
@@ -978,18 +1059,40 @@ export class AtlasRenderer {
       uniforms: this.uniforms,
       vertexShader: _VERTEX_SHADER,
       fragmentShader: _FRAGMENT_SHADER,
+      glslVersion: THREE.GLSL3,
       side: THREE.DoubleSide,
     });
     this.mapMesh = new THREE.Mesh(geo, mat);
     this.scene.add(this.mapMesh);
 
+    // 3D "Wall of Light" realm boundary ribbon mesh (rebuilt only on mapVersion / playerId change)
+    this.wallUniforms = {
+      uTime: this.uniforms.uTime,
+      uRealmColor: { value: new THREE.Vector3(0.95, 0.78, 0.34) },
+    };
+    const wallMat = new THREE.ShaderMaterial({
+      uniforms: this.wallUniforms,
+      vertexShader: _WALL_VERTEX_SHADER,
+      fragmentShader: _WALL_FRAGMENT_SHADER,
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.realmWallMesh = new THREE.Mesh(new THREE.BufferGeometry(), wallMat);
+    this.realmWallMesh.frustumCulled = false;
+    this.realmWallMesh.visible = false;
+    this.realmWallMesh.renderOrder = 2;
+    this.scene.add(this.realmWallMesh);
+
     // Subtle ocean apron extending beyond map edges so tilted edges never reveal black void!
     const apronGeo = new THREE.PlaneGeometry(W * 2.4, H * 2.4, 1, 1);
     apronGeo.translate(W * 0.5, H * 0.5, -2.5);
     const apronMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: this.uniforms.uTime },
-      vertexShader: `varying vec2 vW; void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vW = wp.xy; gl_Position = projectionMatrix * viewMatrix * wp; }`,
-      fragmentShader: `precision highp float; uniform float uTime; varying vec2 vW; void main(){ gl_FragColor = vec4(0.068, 0.155, 0.230, 1.0); }`,
+      vertexShader: `void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `precision highp float; out vec4 fragColor; void main(){ fragColor = vec4(0.068, 0.155, 0.230, 1.0); }`,
+      glslVersion: THREE.GLSL3,
     });
     this.scene.add(new THREE.Mesh(apronGeo, apronMat));
   }
@@ -1034,7 +1137,7 @@ export class AtlasRenderer {
     const rect = this.canvas.parentElement?.getBoundingClientRect() || { width: window.innerWidth, height: window.innerHeight };
     this.width = Math.max(300, Math.round(rect.width));
     this.height = Math.max(240, Math.round(rect.height));
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = Math.min(1.5, window.devicePixelRatio || 1);
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(this.width, this.height, false);
     this.canvas.style.width = this.width + 'px';
@@ -1043,6 +1146,7 @@ export class AtlasRenderer {
     this.overlayCanvas.height = Math.round(this.height * this.dpr);
     this.overlayCanvas.style.width = this.width + 'px';
     this.overlayCanvas.style.height = this.height + 'px';
+    this._forceOverlay = true;
     this._syncCamera();
   }
 
@@ -1197,25 +1301,319 @@ export class AtlasRenderer {
     return -1;
   }
 
-  _computeFillCacheKey(state, ui) {
-    let h = 2166136261;
-    const provs = state.provinces;
-    for (let i = 0; i < provs.length; i++) {
-      const p = provs[i];
-      const o = p.owner || '';
-      const c = p.controller || '';
-      for (let j = 0; j < o.length; j++) h = Math.imul(h ^ o.charCodeAt(j), 16777619);
-      if (c !== o) {
-        for (let j = 0; j < c.length; j++) h = Math.imul(h ^ c.charCodeAt(j), 16777619);
+  hitTestArmy(sx, sy, ownerId = null) {
+    const rects = this._armyBannerRects;
+    for (let i = rects.length - 1; i >= 0; i--) {
+      const r = rects[i];
+      if (ownerId !== null && r.owner !== ownerId) continue;
+      if (sx >= r.x0 && sx <= r.x1 && sy >= r.y0 && sy <= r.y1) return r;
+    }
+    return null;
+  }
+
+  hitTestMoveTarget(sx, sy, radius = 12) {
+    const pts = this._moveTargetPts;
+    let bestId = -1;
+    let bestD2 = radius * radius;
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      const dx = sx - pt.x;
+      const dy = sy - pt.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        bestId = pt.provId;
       }
-      h = Math.imul(h ^ (p.id & 255), 16777619);
     }
-    const warKey = (state.wars || []).map(w => `${w.id}:${w.attackers.join(',')}-${w.defenders.join(',')}`).join(';');
+    return bestId;
+  }
+
+  markOverlayDirty() {
+    this._forceOverlay = true;
+  }
+
+  resetCaches() {
+    this._lutKey = '';
+    this._miniFillKey = '';
+    this._wallKey = '';
+    this._overlayKey = '';
+    this._forceOverlay = true;
+  }
+
+  _computeFillCacheKey(state, ui) {
     const cCount = (ui.mode === 'custom' && ui.customSelected) ? ui.customSelected.size : -1;
-    if (cCount > 0) {
-      for (const id of ui.customSelected) h = Math.imul(h ^ (id + 17), 16777619);
+    const cRev = ui.mode === 'custom' ? (ui.customVersion || 0) : 0;
+    return `${state.mapVersion || 0}|${state.turn}|${ui.mapmode || 'political'}|${ui.mode}|${state.playerId}|${ui.customColor || ''}|${cCount}|${cRev}`;
+  }
+
+  _simplifyClosedLoop(pts, eps) {
+    const n = pts.length;
+    if (n <= 4) return pts;
+    // Remove strictly collinear consecutive points first (collapses unit pixel runs cheaply!)
+    const clean = [];
+    for (let i = 0; i < n; i++) {
+      const prev = pts[(i - 1 + n) % n];
+      const cur = pts[i];
+      const next = pts[(i + 1) % n];
+      const cross = (cur[0] - prev[0]) * (next[1] - cur[1]) - (cur[1] - prev[1]) * (next[0] - cur[0]);
+      if (Math.abs(cross) > 1e-6) clean.push(cur);
     }
-    return `${ui.mapmode || 'political'}|${ui.mode}|${state.playerId}|${ui.customColor || ''}|${cCount}|${state.turn}|${state.mapVersion || 0}|${warKey}|${h >>> 0}`;
+    if (clean.length <= 4) return clean;
+
+    // Iterative Ramer-Douglas-Peucker on a polyline slice [0..m-1]
+    const rdp = (arr) => {
+      const m = arr.length;
+      if (m <= 2) return arr;
+      const keep = new Uint8Array(m);
+      keep[0] = 1; keep[m - 1] = 1;
+      const stack = [[0, m - 1]];
+      const eps2 = eps * eps;
+      while (stack.length) {
+        const [i0, i1] = stack.pop();
+        if (i1 - i0 < 2) continue;
+        const ax = arr[i0][0], ay = arr[i0][1];
+        const bx = arr[i1][0], by = arr[i1][1];
+        const dx = bx - ax, dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        let maxD2 = -1, maxIdx = -1;
+        for (let i = i0 + 1; i < i1; i++) {
+          const px = arr[i][0], py = arr[i][1];
+          let d2;
+          if (len2 < 1e-8) {
+            d2 = (px - ax) * (px - ax) + (py - ay) * (py - ay);
+          } else {
+            const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+            const fx = ax + dx * t - px;
+            const fy = ay + dy * t - py;
+            d2 = fx * fx + fy * fy;
+          }
+          if (d2 > maxD2) { maxD2 = d2; maxIdx = i; }
+        }
+        if (maxD2 > eps2 && maxIdx > i0) {
+          keep[maxIdx] = 1;
+          stack.push([i0, maxIdx], [maxIdx, i1]);
+        }
+      }
+      const out = [];
+      for (let i = 0; i < m; i++) if (keep[i]) out.push(arr[i]);
+      return out;
+    };
+
+    // Split closed loop at vertex farthest from vertex 0 for balanced simplification
+    let farIdx = 1, farD2 = -1;
+    const x0 = clean[0][0], y0 = clean[0][1];
+    for (let i = 1; i < clean.length; i++) {
+      const dx = clean[i][0] - x0, dy = clean[i][1] - y0;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > farD2) { farD2 = d2; farIdx = i; }
+    }
+    const h1 = rdp(clean.slice(0, farIdx + 1));
+    const h2 = rdp(clean.slice(farIdx).concat([clean[0]]));
+    return h1.slice(0, -1).concat(h2.slice(0, -1));
+  }
+
+  _rebuildRealmWall(state) {
+    const pid = state.playerId;
+    const k = state.kingdoms[pid];
+    const rgb = this._tempRGB;
+    parseHexRGB(k?.color || '#ffd86b', rgb);
+    this.wallUniforms.uRealmColor.value.set(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
+
+    const provs = state.provinces;
+    const provLen = provs.length;
+    const ownedMask = new Uint8Array(provLen + 1);
+    let minX = this.pickW, minY = this.pickH, maxX = -1, maxY = -1;
+    let hasOwned = false;
+    for (let i = 0; i < provLen; i++) {
+      const p = provs[i];
+      if (p.owner !== pid) continue;
+      ownedMask[p.id + 1] = 1;
+      hasOwned = true;
+      const poly = p.poly || this.mapData.provinces[p.id]?.p;
+      if (poly && poly.length) {
+        for (let j = 0; j < poly.length; j++) {
+          const x = poly[j][0], y = poly[j][1];
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+      } else {
+        if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+      }
+    }
+
+    if (!hasOwned) {
+      const emptyGeo = new THREE.BufferGeometry();
+      const oldGeo = this.realmWallMesh.geometry;
+      this.realmWallMesh.geometry = emptyGeo;
+      if (oldGeo) oldGeo.dispose();
+      return;
+    }
+
+    // Trace exact outer boundary directly from rasterized, coast/lake-masked pickPixels!
+    const W = this.pickW, H = this.pickH;
+    const pick = this.pickPixels;
+    const x0 = Math.max(0, Math.floor(minX) - 4);
+    const y0 = Math.max(0, Math.floor(minY) - 4);
+    const x1 = Math.min(W - 1, Math.ceil(maxX) + 4);
+    const y1 = Math.min(H - 1, Math.ceil(maxY) + 4);
+    const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+    const step = area <= 250000 ? 1 : (area <= 1000000 ? 2 : 3);
+    const gw = Math.ceil((x1 - x0 + 1) / step) + 2;
+    const gh = Math.ceil((y1 - y0 + 1) / step) + 2;
+    const grid = new Uint8Array(gw * gh);
+
+    for (let cy = 1; cy < gh - 1; cy++) {
+      const py = y0 + (cy - 1) * step;
+      if (py >= H) continue;
+      const gRow = cy * gw;
+      const pRow = py * W;
+      for (let cx = 1; cx < gw - 1; cx++) {
+        const px = x0 + (cx - 1) * step;
+        if (px >= W) continue;
+        const off = (pRow + px) * 4;
+        if (pick[off + 3] === 0) continue;
+        const enc = (pick[off] << 16) | (pick[off + 1] << 8) | pick[off + 2];
+        if (enc > 0 && enc <= provLen && ownedMask[enc]) {
+          grid[gRow + cx] = 1;
+        }
+      }
+    }
+
+    // Collect directed dual-grid boundary edges (interior stays on the right side)
+    const stride = gw + 1;
+    const outEdges = new Map();
+    const addEdge = (a, b) => {
+      let arr = outEdges.get(a);
+      if (!arr) { arr = []; outEdges.set(a, arr); }
+      arr.push(b);
+    };
+    for (let cy = 1; cy < gh - 1; cy++) {
+      const row = cy * gw;
+      for (let cx = 1; cx < gw - 1; cx++) {
+        if (!grid[row + cx]) continue;
+        const vTL = cy * stride + cx;
+        const vTR = vTL + 1;
+        const vBL = vTL + stride;
+        const vBR = vBL + 1;
+        if (!grid[row - gw + cx]) addEdge(vTL, vTR); // North edge -> East
+        if (!grid[row + cx + 1])  addEdge(vTR, vBR); // East edge  -> South
+        if (!grid[row + gw + cx]) addEdge(vBR, vBL); // South edge -> West
+        if (!grid[row + cx - 1])  addEdge(vBL, vTL); // West edge  -> North
+      }
+    }
+
+    // Chain directed unit edges into closed polylines
+    const loops = [];
+    const pickNext = (prevV, curV, opts) => {
+      if (opts.length === 1) return opts.pop();
+      // Right-hand turn tie-break at checkerboard saddle vertices
+      const vx = curV % stride, vy = (curV / stride) | 0;
+      const dx = vx - (prevV % stride), dy = vy - ((prevV / stride) | 0);
+      const rx = -dy, ry = dx;
+      let pickIdx = 0;
+      for (let i = 0; i < opts.length; i++) {
+        const nx = opts[i] % stride, ny = (opts[i] / stride) | 0;
+        if (nx - vx === rx && ny - vy === ry) { pickIdx = i; break; }
+      }
+      return opts.splice(pickIdx, 1)[0];
+    };
+
+    for (const startV of outEdges.keys()) {
+      while (true) {
+        const list = outEdges.get(startV);
+        if (!list || !list.length) break;
+        const pts = [];
+        let curV = startV;
+        let nextV = list.pop();
+        let prevV = curV;
+        pts.push([x0 + ((curV % stride) - 1) * step, y0 + (((curV / stride) | 0) - 1) * step]);
+        let guard = 0;
+        while (nextV !== startV && guard++ < 200000) {
+          prevV = curV;
+          curV = nextV;
+          pts.push([x0 + ((curV % stride) - 1) * step, y0 + (((curV / stride) | 0) - 1) * step]);
+          const nlist = outEdges.get(curV);
+          if (!nlist || !nlist.length) break;
+          nextV = pickNext(prevV, curV, nlist);
+        }
+        if (pts.length >= 4) {
+          loops.push(this._simplifyClosedLoop(pts, step === 1 ? 0.9 : step * 0.72));
+        }
+      }
+    }
+
+    // Extrude simplified closed loops into a smooth terrain-hugging vertical ribbon
+    const disp = this.dispScale;
+    const wallH = this.wallHeight;
+    const posArr = [];
+    const uvArr = [];
+    const maxSegLen = 10.0;
+    const uvArcScale = 0.032;
+
+    for (let li = 0; li < loops.length; li++) {
+      const loop = loops[li];
+      const n = loop.length;
+      if (n < 3) continue;
+      let arc = 0;
+      for (let i = 0; i < n; i++) {
+        const a = loop[i];
+        const b = loop[(i + 1) % n];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len < 0.05) continue;
+        const steps = Math.max(1, Math.min(8, Math.ceil(len / maxSegLen)));
+        const segLen = len / steps;
+        let px = a[0], py = a[1];
+        let pz = this._sampleHeight(px, py) * disp - 0.5;
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const qx = a[0] + (b[0] - a[0]) * t;
+          const qy = a[1] + (b[1] - a[1]) * t;
+          const qz = this._sampleHeight(qx, qy) * disp - 0.5;
+          const pwy = H - py;
+          const qwy = H - qy;
+          const pzt = pz + wallH;
+          const qzt = qz + wallH;
+          const u0 = arc * uvArcScale;
+          arc += segLen;
+          const u1 = arc * uvArcScale;
+          // Triangle 1: BL -> BR -> TR
+          posArr.push(px, pwy, pz, qx, qwy, qz, qx, qwy, qzt);
+          uvArr.push(u0, 0, u1, 0, u1, 1);
+          // Triangle 2: BL -> TR -> TL
+          posArr.push(px, pwy, pz, qx, qwy, qzt, px, pwy, pzt);
+          uvArr.push(u0, 0, u1, 1, u0, 1);
+          px = qx; py = qy; pz = qz;
+        }
+      }
+    }
+
+    const newGeo = new THREE.BufferGeometry();
+    if (posArr.length > 0) {
+      newGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(posArr), 3));
+      newGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvArr), 2));
+    }
+    const oldGeo = this.realmWallMesh.geometry;
+    this.realmWallMesh.geometry = newGeo;
+    if (oldGeo) oldGeo.dispose();
+  }
+
+  _updateRealmWall(state, ui) {
+    const active = ui.mode === 'play' && !!ui.highlightRealm && !!state.kingdoms[state.playerId];
+    this.uniforms.uRealmHighlight.value = active ? 1.0 : 0.0;
+    this.realmWallMesh.visible = active;
+    if (!active) return;
+    const key = `${state.mapVersion || 0}|${state.playerId}`;
+    if (key !== this._wallKey) {
+      this._wallKey = key;
+      this._rebuildRealmWall(state);
+    }
+  }
+
+  _computeOverlayKey(state, ui) {
+    const cName = ui.mode === 'custom' ? (ui.customName || '') : '';
+    const cRev = ui.mode === 'custom' ? (ui.customVersion || 0) : 0;
+    return `${this.cam.cx.toFixed(2)}|${this.cam.cy.toFixed(2)}|${this.cam.zoom.toFixed(4)}|${this.width}x${this.height}@${this.dpr}|${ui.mode}|${ui.mapmode}|${ui.hoverProvId}|${ui.selectedProvId}|${ui.selectedArmyId ?? -1}|${state.mapVersion || 0}|${state.turn}|${state.seasonIdx}|${state.playerId}|${cName}|${cRev}`;
   }
 
   _getProvinceColorHex(p, state, ui) {
@@ -1273,7 +1671,8 @@ export class AtlasRenderer {
 
     if (baseChanged) {
       this._lutKey = baseKey;
-      // Assign compact owner index (1..254) for O(1) GPU international border detection
+      // Assign compact 10-bit owner index (1..1023) only to owners that hold provinces
+      // Low 8 bits live in uOwnerLUT.a; high 2 bits live in uColorLUT.a bits 6-7 (flags use bits 0-5)
       this._ownerIdxMap.clear();
       let nextO = 1;
       const pid = state.playerId;
@@ -1298,7 +1697,7 @@ export class AtlasRenderer {
         let oIdx = this._ownerIdxMap.get(oKey);
         if (!oIdx) {
           oIdx = nextO;
-          nextO = nextO < 254 ? nextO + 1 : 1;
+          nextO = nextO < 1023 ? nextO + 1 : 1;
           this._ownerIdxMap.set(oKey, oIdx);
         }
         parseHexRGB(this._getProvinceColorHex(p, state, ui), rgb);
@@ -1312,6 +1711,7 @@ export class AtlasRenderer {
         if (ui.mode === 'play' && p.owner === pid) flags |= 8;
         if (ui.mode === 'play' && warEnemySet.has(p.owner)) flags |= 16;
         if (isCSel || ui.peaceSelectedProvs?.has(p.id)) flags |= 32;
+        flags |= ((oIdx >> 8) & 3) << 6;
         cBytes[off + 3] = flags;
 
         if (isOcc) {
@@ -1323,7 +1723,7 @@ export class AtlasRenderer {
         } else {
           oBytes[off] = 0; oBytes[off + 1] = 0; oBytes[off + 2] = 0;
         }
-        oBytes[off + 3] = oIdx;
+        oBytes[off + 3] = oIdx & 255;
       }
       this._basePeaceIds = ui.peaceSelectedProvs ? new Set(ui.peaceSelectedProvs) : null;
       // Rebuild cached largest-landmass angled realm labels only when borders change
@@ -1446,18 +1846,30 @@ export class AtlasRenderer {
     this._realmLabelCache = labels;
   }
 
-  render(state, ui) {
+  render(state, ui, forceOverlay = false) {
     const now = performance.now();
     this.uniforms.uTime.value = (now - this._startTime) * 0.001;
 
     // 1. Update compact 128×64 GPU LUTs (<0.5ms on changes, 0ms when clean!)
     this._updateLUTs(state, ui);
+    this._updateRealmWall(state, ui);
     this._syncCamera();
 
-    // 2. Render WebGL2 3D Topographic Map Shader
+    // 2. Render WebGL2 3D Topographic Map Shader + optional 3D Wall of Light
     this.renderer.render(this.scene, this.camera);
 
-    // 3. Render Crisp Hybrid 2D Overlay projected through Three.js camera
+    // 3. Decoupled 2D Overlay: skip redraw on pure WebGL ocean-ripple / border-shimmer ticks
+    const hasFX = this.pulses.length > 0 || this.armyAnim.size > 0 || ui.mapmode === 'trade';
+    const overlayKey = this._computeOverlayKey(state, ui);
+    const needOverlay = forceOverlay || this._forceOverlay || hasFX || this._hadOverlayFX || overlayKey !== this._overlayKey;
+    if (!needOverlay) return false;
+
+    this._forceOverlay = false;
+    this._overlayKey = overlayKey;
+    this._hadOverlayFX = hasFX;
+    this._armyBannerRects = [];
+    this._moveTargetPts = [];
+
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
@@ -1491,6 +1903,7 @@ export class AtlasRenderer {
     this._drawProvinceLabels(ctx, state, ui, z);
     this._drawSeasonAtmosphere(ctx, state, ui);
     this._drawAtlasFrame(ctx);
+    return true;
   }
 
   _drawRiversOverlay(ctx, z) {
@@ -1860,6 +2273,7 @@ export class AtlasRenderer {
 
       ctx.fillStyle = isFoe ? 'rgba(235,74,50,0.45)' : 'rgba(255,227,140,0.45)';
       ctx.beginPath(); ctx.arc(nx, ny, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      this._moveTargetPts.push({ provId: adjId, x: nx, y: ny });
 
       if (ui.hoverProvId === adjId) {
         const tInfo = TERRAIN_INFO[np.terrain] || TERRAIN_INFO.Plains;
@@ -1957,7 +2371,7 @@ export class AtlasRenderer {
 
         // Stance / movement pip
         if (isPlayer) {
-          ctx.fillStyle = a.stance === 'fortify' ? '#7ce8ff' : (a.stance === 'raid' ? '#ff9248' : (a.movesLeft >= 0.8 ? '#5ee88c' : '#8b7b6b'));
+          ctx.fillStyle = a.stance === 'fortify' ? '#7ce8ff' : (a.stance === 'raid' ? '#ff9248' : (a.movesLeft >= 0.6 ? '#5ee88c' : '#8b7b6b'));
           ctx.beginPath(); ctx.arc(lx + 5, sy, 2.5, 0, Math.PI * 2); ctx.fill();
         }
 
@@ -1973,6 +2387,16 @@ export class AtlasRenderer {
         ctx.fillRect(lx, ly + h + 1.5, w, 2.5);
         ctx.fillStyle = mf > 0.6 ? '#54c96b' : (mf > 0.35 ? '#e0b03b' : '#db4b3b');
         ctx.fillRect(lx, ly + h + 1.5, w * mf, 2.5);
+
+        this._armyBannerRects.push({
+          armyId: a.id,
+          provId: p.id,
+          owner: a.owner,
+          x0: lx - 3,
+          y0: ly - 3,
+          x1: lx + w + 7,
+          y1: ly + h + 2,
+        });
       });
     }
     ctx.restore();

@@ -203,24 +203,30 @@ export function getRegAt(battle, x, y) {
 export function getReachableTiles(battle, reg) {
   if (!reg || reg.moved || reg.dead || reg.routing) return [];
   const res = [];
-  const seen = new Set([`${reg.x},${reg.y}`]);
+  const startKey = `${reg.x},${reg.y}`;
+  const bestCost = new Map([[startKey, 0]]);
+  const inRes = new Set();
   const q = [{ x: reg.x, y: reg.y, d: 0 }];
   while (q.length) {
     const cur = q.shift();
+    if (cur.d > (bestCost.get(`${cur.x},${cur.y}`) ?? Infinity)) continue;
     if (cur.d >= reg.move) continue;
     for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
       const nx = cur.x + dx, ny = cur.y + dy;
       if (nx < 0 || nx >= GRID_W || ny < 0 || ny >= GRID_H) continue;
       const key = `${nx},${ny}`;
-      if (seen.has(key)) continue;
       const occ = getRegAt(battle, nx, ny);
       if (occ) continue;
       const kind = battle.field.tiles[ny][nx];
       const cost = (kind === 'river' || kind === 'mud') ? 2 : (kind === 'forest' && (reg.type === 'lcab' || reg.type === 'hcab') ? 2 : 1);
-      if (cur.d + cost <= reg.move) {
-        seen.add(key);
-        res.push({ x: nx, y: ny });
-        q.push({ x: nx, y: ny, d: cur.d + cost });
+      const nd = cur.d + cost;
+      if (nd <= reg.move && nd < (bestCost.get(key) ?? Infinity)) {
+        bestCost.set(key, nd);
+        if (!inRes.has(key)) {
+          inRes.add(key);
+          res.push({ x: nx, y: ny });
+        }
+        q.push({ x: nx, y: ny, d: nd });
       }
     }
   }
@@ -233,7 +239,7 @@ export function getAttackTargets(battle, reg) {
   for (const other of battle.regs) {
     if (other.dead || other.side === reg.side) continue;
     const dist = Math.abs(other.x - reg.x) + Math.abs(other.y - reg.y);
-    if (reg.type === 'archer' && reg.ammo > 0 && dist <= reg.range && dist >= 1) {
+    if (reg.type === 'archer' && reg.ammo > 0 && dist <= reg.range && dist >= 2) {
       targets.push({ reg: other, ranged: true, dist });
     } else if (dist === 1) {
       targets.push({ reg: other, ranged: false, dist });

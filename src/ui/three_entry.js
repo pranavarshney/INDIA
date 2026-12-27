@@ -4,6 +4,8 @@ export {
   PerspectiveCamera,
   WebGLRenderer,
   PlaneGeometry,
+  BufferGeometry,
+  BufferAttribute,
   ShaderMaterial,
   Mesh,
   DataTexture,
@@ -20,4 +22,6 @@ export {
   NoColorSpace,
   MathUtils,
   DoubleSide,
+  AdditiveBlending,
+  GLSL3,
 } from 'three';

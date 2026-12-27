@@ -65,6 +65,53 @@ function bumpMap(state) {
   state.mapVersion = (state.mapVersion || 0) + 1;
 }
 
+function cleanupDeadKingdomLinks(state, deadId) {
+  const dk = state.kingdoms[deadId];
+  if (dk) {
+    dk.allies = {};
+    dk.marriages = {};
+    dk.vassalOf = null;
+  }
+  for (const other of Object.values(state.kingdoms)) {
+    if (other.allies && other.allies[deadId]) delete other.allies[deadId];
+    if (other.marriages && other.marriages[deadId]) delete other.marriages[deadId];
+    if (other.vassalOf === deadId) other.vassalOf = null;
+  }
+}
+
+function isArmyInPendingBattle(state, armyId) {
+  if (state.pendingBattle && (state.pendingBattle.atkArmyId === armyId || state.pendingBattle.defArmyId === armyId)) return true;
+  if (Array.isArray(state.pendingBattles)) {
+    return state.pendingBattles.some(pb => pb.atkArmyId === armyId || pb.defArmyId === armyId);
+  }
+  return false;
+}
+
+function enqueuePendingBattle(state, battleInfo) {
+  if (!state.pendingBattle) {
+    state.pendingBattle = battleInfo;
+  } else {
+    state.pendingBattles ||= [];
+    state.pendingBattles.push(battleInfo);
+  }
+}
+
+function shiftNextPendingBattle(state) {
+  state.pendingBattle = null;
+  state.pendingBattles ||= [];
+  while (state.pendingBattles.length > 0) {
+    const next = state.pendingBattles.shift();
+    const atk = state.armies.find(a => a.id === next.atkArmyId);
+    const def = state.armies.find(a => a.id === next.defArmyId);
+    const p = state.provinces[next.provId];
+    if (atk && def && p && atk.provId === def.provId) {
+      state.pendingBattle = next;
+      return next;
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // PLAYER / KINGDOM ACTIONS
 // ---------------------------------------------------------------------------
@@ -241,7 +288,7 @@ export function moveArmy(state, armyId, destProvId) {
   const tInfo = TERRAIN_INFO[to.terrain] || TERRAIN_INFO.Plains;
   const seasonPen = state.turnsPerYear === 4 && state.seasonIdx === 1 ? 0.35 : 0; // Monsoon!
   const moveCost = Math.max(0.6, tInfo.moveCost + seasonPen);
-  if (army.movesLeft < moveCost && army.movesLeft < 0.8) {
+  if (army.movesLeft < moveCost && army.movesLeft < 0.6) {
     return { ok: false, msg: 'Not enough movement points this turn.' };
   }
 
@@ -281,7 +328,10 @@ export function moveArmy(state, armyId, destProvId) {
   const enemyArmy = state.armies.find(a => a.provId === destProvId && a.owner !== army.owner && (areEnemies(state, army.owner, a.owner) || a.owner === 'rebels' || army.owner === 'rebels'));
   if (enemyArmy) {
     if (army.owner === state.playerId || enemyArmy.owner === state.playerId) {
-      state.pendingBattle = { atkArmyId: army.id, defArmyId: enemyArmy.id, provId: destProvId };
+      if (isArmyInPendingBattle(state, army.id) || isArmyInPendingBattle(state, enemyArmy.id)) {
+        return { ok: false, msg: 'Army is already engaged in a pending battle.' };
+      }
+      enqueuePendingBattle(state, { atkArmyId: army.id, defArmyId: enemyArmy.id, provId: destProvId });
       return { ok: true, battle: true, msg: `Enemy host encountered at ${to.name}!` };
     } else {
       const res = autoResolveBattle(state, army, enemyArmy, to);
@@ -345,6 +395,7 @@ export function captureProvinceControl(state, p, captor) {
         recomputeWarScore(state, w);
       }
     }
+    bumpMap(state);
     addLog(state, `Rebels seized ${p.name}!`, 'warn');
     return;
   }
@@ -356,6 +407,7 @@ export function captureProvinceControl(state, p, captor) {
         recomputeWarScore(state, w);
       }
     }
+    bumpMap(state);
     return;
   }
   const liberated = captor === p.owner && oldCtrl !== p.owner;
@@ -367,6 +419,7 @@ export function captureProvinceControl(state, p, captor) {
       || w.attackers.includes(oldCtrl) || w.defenders.includes(oldCtrl);
     if (involved) recomputeWarScore(state, w);
   }
+  bumpMap(state);
   if (captor === state.playerId || p.owner === state.playerId) {
     if (liberated) {
       addLog(state, `${state.kingdoms[captor]?.name || captor} liberated ${p.name}${p.isCapital ? ' (CAPITAL!)' : ''}!`, 'war');
@@ -424,9 +477,10 @@ export function improveRelations(state, from, to) {
 
 export function forgeAlliance(state, from, to) {
   const ka = state.kingdoms[from], kb = state.kingdoms[to];
-  if (!ka || !kb || areEnemies(state, from, to)) return { ok: false, msg: 'Cannot ally while at war.' };
+  if (!ka || !kb || !kb.alive || areEnemies(state, from, to)) return { ok: false, msg: 'Cannot ally while at war.' };
   if (ka.allies[to]) return { ok: false, msg: 'Already allied.' };
-  if (Object.keys(ka.allies).length >= 4) return { ok: false, msg: 'Max 4 alliances.' };
+  const liveAllies = Object.keys(ka.allies).filter(id => state.kingdoms[id]?.alive);
+  if (liveAllies.length >= 4) return { ok: false, msg: 'Max 4 alliances.' };
   const op = ka.relations[to] || 0;
   if (op < 35) return { ok: false, msg: `Need +35 opinion (currently ${op}). Send a gift or envoys.` };
   ka.allies[to] = true;
@@ -618,7 +672,7 @@ export function negotiatePeace(state, proposer, target, terms = {}) {
     kt.gold = Math.max(0, kt.gold - pay);
     kp.gold += pay;
   }
-  if (vassalize && kt.alive) {
+  if (vassalize && kt.alive && getKingdomProvinces(state, target).length > 0) {
     kt.vassalOf = proposer;
     kt.vassalSince = state.turn;
     kp.allies[target] = true;
@@ -642,6 +696,7 @@ export function negotiatePeace(state, proposer, target, terms = {}) {
     if (owned.length === 0) {
       k.alive = false;
       k.capital = -1;
+      cleanupDeadKingdomLinks(state, kid);
       state.armies = state.armies.filter(a => a.owner !== kid);
       addLog(state, `${k.name} has been completely annexed!`, 'royal');
     } else if (!owned.some(p => p.id === k.capital)) {
@@ -874,6 +929,7 @@ export function endTurn(state) {
 
   // 7. Check Victory / 1200 CE End
   state.victory = checkVictory(state);
+  bumpMap(state);
 
   return { ok: true, pendingBattle: !!state.pendingBattle, pendingEvent: !!state.pendingEvent, victory: state.victory };
 }
@@ -900,7 +956,6 @@ function runAITurns(state, cachedNodes = null) {
 
   const aiList = Object.values(state.kingdoms).filter(k => k.alive && k.id !== state.playerId);
   for (const k of aiList) {
-    if (state.pendingBattle) break;
     // 1. Tech up if affordable
     for (const br of ['mil', 'adm', 'dip']) {
       const next = TECHS[br].find(t => t.tier === (k.tech[br] || 0) + 1);
@@ -910,7 +965,11 @@ function runAITurns(state, cachedNodes = null) {
     }
 
     const owned = ownedMap.get(k.id) || [];
-    if (owned.length === 0) { k.alive = false; continue; }
+    if (owned.length === 0) {
+      k.alive = false;
+      cleanupDeadKingdomLinks(state, k.id);
+      continue;
+    }
 
     // 2. Core newly conquered provinces
     const uncore = owned.find(p => !p.core[k.id]);
@@ -987,6 +1046,7 @@ function runAITurns(state, cachedNodes = null) {
     }
 
     // 7. Move AI Armies!
+    if (!k.alive) continue;
     const myArmies = armyByOwner.get(k.id) || [];
     if (!myArmies.length) continue;
     const foeIds = new Set(['rebels']);
@@ -1004,7 +1064,7 @@ function runAITurns(state, cachedNodes = null) {
     }
 
     for (const a of myArmies) {
-      if (state.pendingBattle) break;
+      if (isArmyInPendingBattle(state, a.id)) continue;
       const curP = state.provinces[a.provId];
       if (!curP || curP.siege?.attacker === k.id) continue;
 
@@ -1041,7 +1101,7 @@ function runAITurns(state, cachedNodes = null) {
   // 8. Rebel armies march into adjacent non-rebel provinces
   const rebelArmies = armyByOwner.get('rebels') || [];
   for (const ra of rebelArmies) {
-    if (state.pendingBattle) break;
+    if (isArmyInPendingBattle(state, ra.id)) continue;
     const curP = state.provinces[ra.provId];
     if (!curP || curP.siege?.attacker === 'rebels') continue;
     const opts = curP.adj.map(id => state.provinces[id]).filter(np => np && np.controller !== 'rebels');
@@ -1158,8 +1218,10 @@ export function spawnBreakawayEmirate(state, parentK, clusterSize = 4, reason = 
     adm: 90, dip: 90, mil: 110,
     stab: 1, prestige: 18, taxRate: 'normal',
     tech: { adm: parentK.tech.adm, dip: parentK.tech.dip, mil: parentK.tech.mil },
-    loans: 0, vassalOf: null, alive: true,
+    loans: 0, vassalOf: null, vassalSince: 0, alive: true,
     claims: {}, spyNetworks: {}, truces: {}, relations: {}, allies: {}, marriages: {}, ae: 0,
+    warExhaustion: 0, heldSeats: [], claimedMissions: {}, decree: null, decreeUntil: 0,
+    startProvCount: cluster.length, rulerTrait: pick(RULER_TRAITS).id,
     rulerAge: 32, reignYears: 1, govDisloyalty: 0, lastSuccessionYear: state.year,
     isPlayer: false, isCustom: false,
   };
@@ -1210,6 +1272,7 @@ export function spawnBreakawayEmirate(state, parentK, clusterSize = 4, reason = 
     battles: 0,
   });
 
+  bumpMap(state);
   addLog(state, `SECESSION! ${reason}: ${title} ${ruler} breaks away from ${parentK.name}, founding ${label} (${cluster.length} provs)!`, 'warn');
   return state.kingdoms[sid];
 }
@@ -1391,7 +1454,7 @@ export function openTacticalFromPending(state) {
   const atk = state.armies.find(a => a.id === atkArmyId);
   const def = state.armies.find(a => a.id === defArmyId);
   const p = state.provinces[provId];
-  if (!atk || !def || !p) { state.pendingBattle = null; return null; }
+  if (!atk || !def || !p) { shiftNextPendingBattle(state); return null; }
   return createTacticalBattle(state, atk, def, p);
 }
 
@@ -1401,10 +1464,10 @@ export function resolvePendingAuto(state) {
   const atk = state.armies.find(a => a.id === atkArmyId);
   const def = state.armies.find(a => a.id === defArmyId);
   const p = state.provinces[provId];
-  state.pendingBattle = null;
-  if (!atk || !def || !p) return null;
+  if (!atk || !def || !p) { shiftNextPendingBattle(state); return null; }
   const res = autoResolveBattle(state, atk, def, p);
   applyBattleResult(state, atk, def, p, res);
+  shiftNextPendingBattle(state);
   return { result: res, provName: p.name, atkName: state.kingdoms[atk.owner]?.name || atk.owner, defName: state.kingdoms[def.owner]?.name || def.owner };
 }
 
@@ -1414,9 +1477,9 @@ export function finishPendingTactical(state, battle) {
   const atk = state.armies.find(a => a.id === atkArmyId);
   const def = state.armies.find(a => a.id === defArmyId);
   const p = state.provinces[provId];
-  state.pendingBattle = null;
-  if (!atk || !def || !p) return null;
+  if (!atk || !def || !p) { shiftNextPendingBattle(state); return null; }
   applyBattleResult(state, atk, def, p, battle.result);
+  shiftNextPendingBattle(state);
   return battle.result;
 }
 
@@ -1572,7 +1635,7 @@ export function getPlayerAlerts(state) {
   const k = state.kingdoms[pid];
   if (!k || !k.alive) return [];
   const alerts = [];
-  const idleArmies = state.armies.filter(a => a.owner === pid && a.movesLeft >= 0.8 && a.stance !== 'fortify' && !state.provinces[a.provId]?.siege);
+  const idleArmies = state.armies.filter(a => a.owner === pid && a.movesLeft >= 0.6 && a.stance !== 'fortify' && !state.provinces[a.provId]?.siege);
   if (idleArmies.length) {
     alerts.push({ id: 'idle', kind: 'gold', icon: '⚑', label: `${idleArmies.length} Idle`, tip: 'Click to cycle armies with movement left', provId: idleArmies[0].provId, armyId: idleArmies[0].id });
   }

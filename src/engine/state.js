@@ -533,6 +533,7 @@ export function createBaseCampaign(mapData, opts = {}) {
     firedEvents: {},
     pendingEvent: null,
     pendingBattle: null,
+    pendingBattles: [],
     chronicle: [
       { turn: 1, date: 'Spring 1100', text: `${pK.ruler} raises the banner of ${pK.name} over ${provinces[pK.capital].name}. The Warhammer Old World joins Middle-earth, Westeros, Atlantis, Mu, and the complete 1100 CE globe—spanning a ${provinces.length.toLocaleString()}-province Mandala awaiting its Chakravartin!`, type: 'royal' },
     ],

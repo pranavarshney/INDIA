@@ -107,6 +107,8 @@ export function bootMandalaGame(mapData) {
     customBrush: 0, // 0 = single, 1 = small, 2 = large
     customErase: false,
     customSelected: new Set(),
+    customVersion: 0,
+    highlightRealm: false,
     // Modals
     modal: null, // null | 'court' | 'tech' | 'diplo' | 'ledger' | 'peace' | 'save' | 'battle_pre' | 'battle_tac'
     diploTargetId: null,
@@ -148,6 +150,7 @@ export function bootMandalaGame(mapData) {
         }
       }
     }
+    ui.customVersion++;
   }
 
   function toast(msg, ms = 2600) {
@@ -158,22 +161,30 @@ export function bootMandalaGame(mapData) {
     setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 220); }, ms);
   }
 
-  // Dirty render loop (60fps when animating tactical battles or dragging)
+  // Dirty render loop (WebGL ripples decoupled from 2D overlay & minimap!)
   let needsRender = true;
+  let needsOverlay = true;
   let battleAnimId = null;
   let lastSlowDraw = 0;
-  function requestRender() { needsRender = true; }
+  function requestRender(forceOverlay = true) {
+    needsRender = true;
+    if (forceOverlay) needsOverlay = true;
+  }
   function renderLoop(now = 0) {
     const gliding = renderer.stepCamera();
     const fx = renderer.hasActiveFX(ui);
     const fastFX = fx === 'fast';
-    const slowDue = fx === 'slow' && (now - lastSlowDraw >= 85);
+    const slowDue = fx === 'slow' && (now - lastSlowDraw >= 33);
     if (needsRender || gliding || fastFX || slowDue) {
+      const forceOv = needsOverlay;
       needsRender = false;
+      needsOverlay = false;
       if (slowDue) lastSlowDraw = now;
-      renderer.render(state, ui);
-      const mc = document.getElementById('minimap-canvas');
-      if (mc && ui.showMinimap) renderer.renderMinimap(mc, state, ui);
+      const overlayUpdated = renderer.render(state, ui, forceOv);
+      if (overlayUpdated) {
+        const mc = document.getElementById('minimap-canvas');
+        if (mc && ui.showMinimap) renderer.renderMinimap(mc, state, ui);
+      }
     }
     requestAnimationFrame(renderLoop);
   }
@@ -209,6 +220,7 @@ export function bootMandalaGame(mapData) {
       if (ui.customErase) ui.customSelected.delete(id);
       else ui.customSelected.add(id);
     }
+    ui.customVersion++;
     sfx.paint();
     updateCustomStatsBar();
     requestRender();
@@ -233,6 +245,66 @@ export function bootMandalaGame(mapData) {
     }
   });
 
+  let hoverRafId = 0;
+  let pendingHoverEvt = null;
+  let hoverTipW = 220, hoverTipH = 84;
+
+  function flushHoverMove() {
+    hoverRafId = 0;
+    const ev = pendingHoverEvt;
+    pendingHoverEvt = null;
+    if (!ev || isDown || ui.modal) {
+      hoverTip.style.display = 'none';
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const sx = ev.clientX - rect.left;
+    const sy = ev.clientY - rect.top;
+    if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) {
+      if (ui.hoverProvId !== -1) {
+        ui.hoverProvId = -1;
+        requestRender();
+      }
+      hoverTip.style.display = 'none';
+      return;
+    }
+    const hit = renderer.hitTest(sx, sy, state.provinces);
+    const changed = hit !== ui.hoverProvId;
+    if (changed) {
+      ui.hoverProvId = hit;
+      requestRender();
+      if (hit >= 0) {
+        const p = state.provinces[hit];
+        const ok = state.kingdoms[p.owner];
+        const arm = state.armies.filter(a => a.provId === p.id);
+        const troops = arm.reduce((s, a) => s + totalSoldiers(a.units), 0);
+        hoverTip.innerHTML = `
+          <b>${esc(p.name)}</b> ${p.isCapital ? '★' : ''} ${p.sacred ? '✦' : ''}<br/>
+          <span style="color:${esc(ok?.color || '#fff')}">■</span> ${esc(ok?.name || p.owner)}${p.controller !== p.owner ? ` (Occ. by ${esc(state.kingdoms[p.controller]?.name || p.controller)})` : ''}<br/>
+          ${p.terrain}${p.river ? ' · River' : ''}${p.coast ? ' · Port' : ''} · ${p.good}<br/>
+          Dev: <b>${p.tax}</b>/${p.prod}/${p.man} · Fort ${p.fort}${troops ? `<br/>Host: <b>${troops}</b> men` : ''}
+        `;
+        hoverTip.style.display = 'block';
+        hoverTipW = hoverTip.offsetWidth || 220;
+        hoverTipH = hoverTip.offsetHeight || 84;
+      } else {
+        hoverTip.style.display = 'none';
+        return;
+      }
+    }
+    if (hit >= 0) {
+      hoverTip.style.display = 'block';
+      const left = ev.clientX + 14 + hoverTipW > window.innerWidth - 8
+        ? Math.max(8, ev.clientX - hoverTipW - 14)
+        : Math.max(8, ev.clientX + 14);
+      const top = ev.clientY + 14 + hoverTipH > window.innerHeight - 8
+        ? Math.max(8, ev.clientY - hoverTipH - 14)
+        : Math.max(8, ev.clientY + 14);
+      hoverTip.style.left = left + 'px';
+      hoverTip.style.top = top + 'px';
+    }
+  }
+
   window.addEventListener('pointermove', (e) => {
     if (activePointers.has(e.pointerId)) {
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -256,6 +328,7 @@ export function bootMandalaGame(mapData) {
     const sy = e.clientY - rect.top;
 
     if (isDown) {
+      if (hoverRafId) { cancelAnimationFrame(hoverRafId); hoverRafId = 0; pendingHoverEvt = null; }
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
       movedDist += Math.hypot(dx, dy);
@@ -271,41 +344,9 @@ export function bootMandalaGame(mapData) {
       return;
     }
 
-    // Hover tooltip
-    if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height && !ui.modal) {
-      const hit = renderer.hitTest(sx, sy, state.provinces);
-      if (hit !== ui.hoverProvId) {
-        ui.hoverProvId = hit;
-        requestRender();
-      }
-      if (hit >= 0) {
-        const p = state.provinces[hit];
-        const ok = state.kingdoms[p.owner];
-        const arm = state.armies.filter(a => a.provId === p.id);
-        const troops = arm.reduce((s, a) => s + totalSoldiers(a.units), 0);
-        hoverTip.innerHTML = `
-          <b>${esc(p.name)}</b> ${p.isCapital ? '★' : ''} ${p.sacred ? '✦' : ''}<br/>
-          <span style="color:${esc(ok?.color || '#fff')}">■</span> ${esc(ok?.name || p.owner)}${p.controller !== p.owner ? ` (Occ. by ${esc(state.kingdoms[p.controller]?.name || p.controller)})` : ''}<br/>
-          ${p.terrain}${p.river ? ' · River' : ''}${p.coast ? ' · Port' : ''} · ${p.good}<br/>
-          Dev: <b>${p.tax}</b>/${p.prod}/${p.man} · Fort ${p.fort}${troops ? `<br/>Host: <b>${troops}</b> men` : ''}
-        `;
-        hoverTip.style.display = 'block';
-        const tw = hoverTip.offsetWidth || 220;
-        const th = hoverTip.offsetHeight || 84;
-        const left = e.clientX + 14 + tw > window.innerWidth - 8
-          ? Math.max(8, e.clientX - tw - 14)
-          : Math.max(8, e.clientX + 14);
-        const top = e.clientY + 14 + th > window.innerHeight - 8
-          ? Math.max(8, e.clientY - th - 14)
-          : Math.max(8, e.clientY + 14);
-        hoverTip.style.left = left + 'px';
-        hoverTip.style.top = top + 'px';
-      } else {
-        hoverTip.style.display = 'none';
-      }
-    } else {
-      hoverTip.style.display = 'none';
-    }
+    // Throttle hover hit-testing via requestAnimationFrame
+    pendingHoverEvt = { clientX: e.clientX, clientY: e.clientY };
+    if (!hoverRafId) hoverRafId = requestAnimationFrame(flushHoverMove);
   });
 
   window.addEventListener('pointerup', (e) => {
@@ -320,7 +361,35 @@ export function bootMandalaGame(mapData) {
     if (ui.modal) return;
 
     const rect = canvas.getBoundingClientRect();
-    const hit = renderer.hitTest(e.clientX - rect.left, e.clientY - rect.top, state.provinces);
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    if (ui.mode === 'play') {
+      // 1. Direct army banner hit-test (handles upward-offset banners on tilted 3D terrain)
+      const playerBanner = renderer.hitTestArmy(sx, sy, state.playerId);
+      if (playerBanner) {
+        ui.selectedProvId = playerBanner.provId;
+        ui.selectedArmyId = playerBanner.armyId;
+        sfx.click();
+        renderUI();
+        requestRender();
+        return;
+      }
+      // 2. Direct move-target circle hit-test for the selected player army
+      if (ui.selectedArmyId) {
+        const targetProvId = renderer.hitTestMoveTarget(sx, sy);
+        if (targetProvId >= 0) {
+          onMapProvinceClick(targetProvId);
+          return;
+        }
+      }
+    }
+
+    let hit = renderer.hitTest(sx, sy, state.provinces);
+    if (hit < 0 && ui.mode === 'play') {
+      const anyBanner = renderer.hitTestArmy(sx, sy);
+      if (anyBanner) hit = anyBanner.provId;
+    }
     if (hit < 0) return;
 
     onMapProvinceClick(hit);
@@ -418,7 +487,7 @@ export function bootMandalaGame(mapData) {
   });
 
   function cycleIdleArmy() {
-    const idle = state.armies.filter(a => a.owner === state.playerId && a.movesLeft >= 0.8 && a.stance !== 'fortify' && !state.provinces[a.provId]?.siege);
+    const idle = state.armies.filter(a => a.owner === state.playerId && a.movesLeft >= 0.6 && a.stance !== 'fortify' && !state.provinces[a.provId]?.siege);
     if (!idle.length) { toast('All armies have marched or entrenched this turn.'); return; }
     ui.idleIdx = (ui.idleIdx || 0) % idle.length;
     const a = idle[ui.idleIdx++];
@@ -456,6 +525,7 @@ export function bootMandalaGame(mapData) {
       } else {
         if (ui.customSelected.has(provId)) ui.customSelected.delete(provId);
         else ui.customSelected.add(provId);
+        ui.customVersion++;
         sfx.paint();
         updateCustomStatsBar();
         requestRender();
@@ -727,6 +797,7 @@ export function bootMandalaGame(mapData) {
         difficulty: ui.difficulty,
         turnsPerYear: ui.turnsPerYear,
       });
+      renderer.resetCaches();
       ui.mode = 'play';
       const cap = state.provinces[state.kingdoms[state.playerId].capital];
       ui.selectedProvId = cap.id;
@@ -855,7 +926,7 @@ export function bootMandalaGame(mapData) {
       ui.customBrush = Number(b.dataset.brush); ui.customErase = false; renderUI();
     });
     document.getElementById('btn-erase').onclick = () => { ui.customErase = !ui.customErase; renderUI(); };
-    document.getElementById('btn-clear-sel').onclick = () => { ui.customSelected.clear(); updateCustomStatsBar(); requestRender(); };
+    document.getElementById('btn-clear-sel').onclick = () => { ui.customSelected.clear(); ui.customVersion++; updateCustomStatsBar(); requestRender(); };
     hudLayer.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
       const center = ui.customSelected.size > 0 ? Array.from(ui.customSelected)[0] : null;
       seedCustomCluster(Number(b.dataset.preset), center);
@@ -900,6 +971,7 @@ export function bootMandalaGame(mapData) {
           provIds: ids,
         },
       });
+      renderer.resetCaches();
       ui.mode = 'play';
       const cap = state.provinces[state.kingdoms[state.playerId].capital];
       ui.selectedProvId = cap.id;
@@ -945,7 +1017,7 @@ export function bootMandalaGame(mapData) {
 
     hudLayer.innerHTML = `
       <div class="hud-top">
-        <div class="hud-brand">
+        <div class="hud-brand ${ui.highlightRealm ? 'hl-active' : ''}" id="hud-brand-toggle" title="Click to toggle 3D Wall of Light realm highlight">
           <div class="shield-badge" style="background:${k.color}">${emblemSvg(k.emblem)}</div>
           <div>
             <div class="hud-kname">${esc(k.name)}</div>
@@ -1024,7 +1096,7 @@ export function bootMandalaGame(mapData) {
             }).join('') : ''}
             ${mySieges.length ? `<div class="ol-sec">Sieges</div>` + mySieges.map(p => `<div class="ol-row" data-ol-prov="${p.id}"><span>🏰 ${esc(p.name.slice(0, 13))}</span><span style="color:#f5cf6e">${p.siege.progress.toFixed(1)}/${p.siege.needed}</span></div>`).join('') : ''}
             <div class="ol-sec">Armies (${myArmies.length})</div>
-            ${myArmies.slice(0, 10).map(a => `<div class="ol-row" data-ol-army="${a.id}" data-ol-prov="${a.provId}"><span>${a.stance === 'fortify' ? '⛨' : (a.stance === 'raid' ? '🔥' : (a.movesLeft >= 0.8 ? '🟢' : '⚪'))} ${esc(a.name.slice(0, 13))}</span><b>${(totalSoldiers(a.units) / 1000).toFixed(1)}k</b></div>`).join('')}
+            ${myArmies.slice(0, 10).map(a => `<div class="ol-row" data-ol-army="${a.id}" data-ol-prov="${a.provId}"><span>${a.stance === 'fortify' ? '⛨' : (a.stance === 'raid' ? '🔥' : (a.movesLeft >= 0.6 ? '🟢' : '⚪'))} ${esc(a.name.slice(0, 13))}</span><b>${(totalSoldiers(a.units) / 1000).toFixed(1)}k</b></div>`).join('')}
           </div>
         ` : ''}
       </div>
@@ -1036,10 +1108,12 @@ export function bootMandalaGame(mapData) {
             ['political', 'Political'], ['terrain', 'Terrain'], ['development', 'Dev'],
             ['religion', 'Religion'], ['culture', 'Culture'], ['trade', 'Trade'], ['diplomacy', 'Diplo'],
           ].map(([m, label]) => `<button class="mm-btn ${ui.mapmode===m?'active':''}" data-mm="${m}">${label}</button>`).join('')}
+          <span class="mm-sep"></span>
+          <button class="hl-realm-btn ${ui.highlightRealm ? 'active' : ''}" id="btn-highlight-realm" title="Toggle 3D Wall of Light around your realm's outer borders &amp; coastlines">✦ Highlight Realm</button>
         </div>
       </div>
 
-      ${latestChron ? `<div class="chron-ticker" id="chron-open" title="Open Full Chronicle" style="${ui.selectedProvId >= 0 ? (window.innerWidth > 1360 ? 'left:798px;transform:none;max-width:calc(100vw - 1054px);' : 'display:none;') : ''}"><b>[${esc(latestChron.date)}]</b> ${esc(latestChron.text)}</div>` : ''}
+      ${latestChron ? `<div class="chron-ticker" id="chron-open" title="Open Full Chronicle" style="${ui.selectedProvId >= 0 ? (window.innerWidth > 1360 ? 'left:842px;transform:none;max-width:calc(100vw - 1096px);' : 'display:none;') : ''}"><b>[${esc(latestChron.date)}]</b> ${esc(latestChron.text)}</div>` : ''}
 
       <div class="dock-bottom-right">
         ${ui.showMinimap ? `
@@ -1059,6 +1133,17 @@ export function bootMandalaGame(mapData) {
     `;
 
     // Bind Top Bar Actions
+    const toggleHighlightRealm = () => {
+      ui.highlightRealm = !ui.highlightRealm;
+      sfx.click();
+      renderCampaignHUD();
+      requestRender(false);
+    };
+    const hbt = document.getElementById('hud-brand-toggle');
+    if (hbt) hbt.onclick = toggleHighlightRealm;
+    const hrb = document.getElementById('btn-highlight-realm');
+    if (hrb) hrb.onclick = toggleHighlightRealm;
+
     document.getElementById('nav-search').onclick = () => { sfx.paper(); ui.searchQuery = ''; ui.modal = 'search'; renderModal(); };
     document.getElementById('nav-macro').onclick = () => { sfx.paper(); ui.modal = 'macro'; renderModal(); };
     document.getElementById('nav-missions').onclick = () => { sfx.paper(); ui.modal = 'missions'; renderModal(); };
@@ -1598,8 +1683,13 @@ export function bootMandalaGame(mapData) {
         if (o && o !== me.id && state.kingdoms[o]?.alive) neighborSet.add(o);
       }
     }
+    const provCountByOwner = new Map();
+    for (let i = 0; i < state.provinces.length; i++) {
+      const o = state.provinces[i].owner;
+      provCountByOwner.set(o, (provCountByOwner.get(o) || 0) + 1);
+    }
     const allOthers = Object.values(state.kingdoms).filter(x => x.alive && x.id !== me.id)
-      .sort((a, b) => getKingdomProvinces(state, b.id).length - getKingdomProvinces(state, a.id).length);
+      .sort((a, b) => (provCountByOwner.get(b.id) || 0) - (provCountByOwner.get(a.id) || 0));
     const others = allOthers.filter(o => {
       if (dq && !o.name.toLowerCase().includes(dq) && !o.ruler.toLowerCase().includes(dq)) return false;
       if (df === 'neighbors') return neighborSet.has(o.id);
@@ -2084,7 +2174,8 @@ export function bootMandalaGame(mapData) {
       fr.readAsText(f);
     };
     document.getElementById('sv-exp').onclick = () => {
-      const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
+      const exportState = { ...state, provinces: state.provinces.map(({ poly, ...rest }) => rest) };
+      const blob = new Blob([JSON.stringify(exportState)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `mandala_1100_${state.year}.json`;
@@ -2092,8 +2183,9 @@ export function bootMandalaGame(mapData) {
       toast('Exported JSON save.');
     };
     document.getElementById('sv-menu').onclick = () => {
-      ui.modal = null; ui.mode = 'title'; ui.mapmode = 'political';
+      ui.modal = null; ui.mode = 'title'; ui.mapmode = 'political'; ui.highlightRealm = false;
       state = createBaseCampaign(mapData, { playerKingdomId: 'chola' });
+      renderer.resetCaches();
       renderer.fitToMap(titleOffset()); renderUI();
     };
   }
@@ -2110,8 +2202,10 @@ export function bootMandalaGame(mapData) {
     }
     for (const a of (saved.armies || [])) a.peakUnits ||= { ...a.units };
     for (const w of (saved.wars || [])) recomputeWarScore(saved, w);
+    saved.pendingBattles ||= [];
     refreshSacredBonuses(saved);
     state = saved;
+    renderer.resetCaches();
     ui.mode = 'play'; ui.modal = null;
     const cap = state.provinces[state.kingdoms[state.playerId].capital];
     if (cap) renderer.focusPoint(cap.x, cap.y, 1.5);
@@ -2133,7 +2227,14 @@ export function bootMandalaGame(mapData) {
     const atk = state.armies.find(a => a.id === pb.atkArmyId);
     const def = state.armies.find(a => a.id === pb.defArmyId);
     const p = state.provinces[pb.provId];
-    if (!atk || !def || !p) { state.pendingBattle = null; return closeModal(); }
+    if (!atk || !def || !p) {
+      state.pendingBattle = null;
+      if (Array.isArray(state.pendingBattles) && state.pendingBattles.length > 0) {
+        state.pendingBattle = state.pendingBattles.shift();
+        return renderPreBattleModal();
+      }
+      return closeModal();
+    }
     const ak = atk.owner === 'rebels' ? { name: 'Rebels', color: '#2b2220' } : state.kingdoms[atk.owner];
     const dk = def.owner === 'rebels' ? { name: 'Rebels', color: '#2b2220' } : state.kingdoms[def.owner];
     const listU = (u) => UNIT_ORDER.filter(id => u[id] > 0).map(id => `${UNIT_TYPES[id].glyph} ${UNIT_TYPES[id].short}: ${u[id]}`).join('<br/>');
@@ -2172,13 +2273,30 @@ export function bootMandalaGame(mapData) {
       const res = resolvePendingAuto(state);
       sfx.clash();
       if (res) toast(`${res.result.winner === 'atk' ? res.atkName : res.defName} won at ${res.provName}! (${res.result.atkLoss} vs ${res.result.defLoss} slain)`, 4000);
-      closeModal();
+      if (state.pendingBattle) { ui.modal = 'battle_pre'; renderUI(); }
+      else closeModal();
     };
     document.getElementById('bt-tac').onclick = () => {
       ui.activeBattle = openTacticalFromPending(state);
       ui.modal = 'battle_tac';
       sfx.horn();
       renderModal();
+    };
+  }
+
+  function buildUnitInspInner(bt) {
+    const insp = bt.regs.find(r => r.id === (bt.hoverId ?? bt.selectedId) && !r.dead);
+    if (!insp) return { empty: true, html: 'Hover or select any regiment to inspect combat stats &amp; counters.' };
+    const ut = UNIT_TYPES[insp.type];
+    const vsTxt = Object.entries(ut.vs || {}).map(([k, v]) => `+${Math.round((v - 1) * 100)}% vs ${UNIT_TYPES[k]?.short || k}`).join(', ') || 'Balanced';
+    return {
+      empty: false,
+      html: `<b style="color:var(--brass-hi);">${esc(insp.name)}</b>
+        <span>${insp.soldiers} men</span>
+        <span>ATK <b>${insp.atk}</b></span><span>DEF <b>${insp.def}</b></span><span>CHG <b>${insp.charge}</b></span>
+        <span>HP <b>${insp.hp}/${insp.maxHp}</b></span><span>MOR <b>${insp.morale}</b></span>
+        ${insp.type === 'archer' ? `<span>Ammo <b>${insp.ammo}</b></span>` : ''}
+        <span style="color:#6be094;">${esc(vsTxt)}</span>`,
     };
   }
 
@@ -2190,6 +2308,7 @@ export function bootMandalaGame(mapData) {
     const atkLive = bt.regs.filter(r => r.side === 'atk' && !r.dead && !r.routing).reduce((s, r) => s + r.soldiers, 0);
     const defLive = bt.regs.filter(r => r.side === 'def' && !r.dead && !r.routing).reduce((s, r) => s + r.soldiers, 0);
     const liveAtkPct = Math.round((atkLive / Math.max(1, atkLive + defLive)) * 100);
+    const inspData = buildUnitInspInner(bt);
     modalLayer.innerHTML = `<div class="modal-backdrop"><div class="modal-box dark" style="max-width:740px;">
       <div class="modal-head">
         <h2>⚔ ${esc(bt.provName)} — Turn ${bt.turn} (${bt.field.terrain}${bt.field.hasRiver ? ', River' : ''})</h2>
@@ -2204,20 +2323,7 @@ export function bootMandalaGame(mapData) {
           </div>
           <div class="odds-bar" style="width:100%;height:10px;"><div class="odds-atk" style="width:${liveAtkPct}%;padding:0;"></div><div class="odds-def" style="width:${100 - liveAtkPct}%;padding:0;"></div></div>
           <div class="battle-canvas-box"><canvas id="battle-canvas"></canvas></div>
-          ${(() => {
-            const insp = bt.regs.find(r => r.id === (bt.hoverId ?? bt.selectedId) && !r.dead);
-            if (!insp) return `<div class="unit-insp" style="color:var(--cream-dim);">Hover or select any regiment to inspect combat stats &amp; counters.</div>`;
-            const ut = UNIT_TYPES[insp.type];
-            const vsTxt = Object.entries(ut.vs || {}).map(([k, v]) => `+${Math.round((v - 1) * 100)}% vs ${UNIT_TYPES[k]?.short || k}`).join(', ') || 'Balanced';
-            return `<div class="unit-insp">
-              <b style="color:var(--brass-hi);">${esc(insp.name)}</b>
-              <span>${insp.soldiers} men</span>
-              <span>ATK <b>${insp.atk}</b></span><span>DEF <b>${insp.def}</b></span><span>CHG <b>${insp.charge}</b></span>
-              <span>HP <b>${insp.hp}/${insp.maxHp}</b></span><span>MOR <b>${insp.morale}</b></span>
-              ${insp.type === 'archer' ? `<span>Ammo <b>${insp.ammo}</b></span>` : ''}
-              <span style="color:#6be094;">${esc(vsTxt)}</span>
-            </div>`;
-          })()}
+          <div class="unit-insp" style="${inspData.empty ? 'color:var(--cream-dim);' : ''}">${inspData.html}</div>
           <div style="display:flex;gap:8px;width:100%;justify-content:space-between;align-items:center;flex-wrap:wrap;">
             ${bt.turn === 1 && bt.phase === 'player' && !bt.regs.some(r => r.side === bt.playerSide && (r.moved || r.acted)) ? `
               <div style="display:flex;gap:4px;align-items:center;font-size:10.5px;color:var(--cream-dim);">
@@ -2258,6 +2364,12 @@ export function bootMandalaGame(mapData) {
 
     bc.onclick = (e) => handleBattleClick(bt, bc, e.clientX, e.clientY, () => renderTacticalBattleModal());
     bc.onmousemove = (e) => handleBattleHover(bt, bc, e.clientX, e.clientY, () => {
+      const inspEl = modalLayer.querySelector('.unit-insp');
+      if (inspEl) {
+        const nextInsp = buildUnitInspInner(bt);
+        inspEl.style.color = nextInsp.empty ? 'var(--cream-dim)' : '';
+        inspEl.innerHTML = nextInsp.html;
+      }
       if (!battleAnimId) tick();
     });
     const undo = document.getElementById('tb-undo');
@@ -2279,7 +2391,8 @@ export function bootMandalaGame(mapData) {
       if (won) sfx.victory(); else sfx.defeat();
       if (res && res.genPromoted) toast(`★ ${res.genPromoted}`, 4200);
       else if (res && res.wsSwing) toast(`Battle settled! War Score shifted ${res.wsSwing > 0 ? '+' : ''}${res.wsSwing}%.`, 3400);
-      closeModal();
+      if (state.pendingBattle) { ui.modal = 'battle_pre'; renderUI(); }
+      else closeModal();
     };
   }
 
@@ -2371,8 +2484,9 @@ export function bootMandalaGame(mapData) {
     const end = document.getElementById('v-endless');
     if (end) end.onclick = () => { state.endless = true; state.victory = null; closeModal(); };
     document.getElementById('v-new').onclick = () => {
-      ui.modal = null; ui.mode = 'title';
+      ui.modal = null; ui.mode = 'title'; ui.highlightRealm = false;
       state = createBaseCampaign(mapData, { playerKingdomId: 'chola' });
+      renderer.resetCaches();
       renderer.fitToMap(); renderUI();
     };
   }

@@ -13,6 +13,7 @@ class SoundEngine {
     this.musicOn = false;
     this.volume = 0.72;
     this._droneNodes = [];
+    this._droneTimers = new Set();
     this._ragaTimer = null;
     this._atWar = false;
   }
@@ -81,6 +82,7 @@ class SoundEngine {
       lp.frequency.value = 540;
       lp.Q.value = 1.6;
       lp.connect(this.musicGain);
+      const batch = [lp];
 
       const freqs = [130.81, 131.35, 196.0, 261.63];
       for (let i = 0; i < freqs.length; i++) {
@@ -99,8 +101,9 @@ class SoundEngine {
         g.connect(lp);
         osc.start();
         lfo.start();
-        this._droneNodes.push(osc, lfo);
+        batch.push(osc, lfo, g, lg);
       }
+      this._droneNodes = batch;
     }
 
     if (this._ragaTimer) return;
@@ -145,8 +148,27 @@ class SoundEngine {
 
   _stopAmbience() {
     if (this._ragaTimer) { clearTimeout(this._ragaTimer); this._ragaTimer = null; }
+    const nodes = this._droneNodes;
+    this._droneNodes = [];
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.35);
+      this.musicGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.25);
+    }
+    if (nodes.length > 0) {
+      const stopBatch = () => {
+        for (const node of nodes) {
+          try { if (typeof node.stop === 'function') node.stop(); } catch {}
+          try { if (typeof node.disconnect === 'function') node.disconnect(); } catch {}
+        }
+      };
+      if (this.ctx) {
+        const tid = setTimeout(() => {
+          this._droneTimers.delete(tid);
+          stopBatch();
+        }, 450);
+        this._droneTimers.add(tid);
+      } else {
+        stopBatch();
+      }
     }
   }
 
