@@ -200,11 +200,13 @@ const _FRAGMENT_SHADER = `
       col = mix(col, cMid, smoothstep(0.14, 0.46, coastDist));
       col = mix(col, cAbyss, smoothstep(0.42, 0.96, coastDist));
 
-      // Subtle continental shelf shadow cast SE from landmasses
-      vec2 shUv = vUv + vec2(-0.0022, 0.0044);
-      float nwLand = step(0.5, decodeId(shUv));
-      float nwLand2 = step(0.5, decodeId(vUv + vec2(-0.0012, 0.0025)));
-      col *= (1.0 - nwLand * 0.18 - nwLand2 * 0.12);
+      // Subtle continental shelf shadow cast SE from landmasses (skip in deep ocean)
+      if (coastDist < 0.22) {
+        vec2 shUv = vUv + vec2(-0.0022, 0.0044);
+        float nwLand = step(0.5, decodeId(shUv));
+        float nwLand2 = step(0.5, decodeId(vUv + vec2(-0.0012, 0.0025)));
+        col *= (1.0 - nwLand * 0.18 - nwLand2 * 0.12);
+      }
 
       // Animated multi-layered water ripple normal
       vec2 wp = vUv * uMapSize;
@@ -232,14 +234,16 @@ const _FRAGMENT_SHADER = `
       float foamWave = 0.55 + 0.45 * sin(coastDist * 190.0 - uTime * 1.6 + wp.x * 0.09 + wp.y * 0.07);
       col = mix(col, vec3(0.76, 0.90, 0.92), foamBand * foamWave * 0.22);
 
-      // Crisp coastal ink contour on water rim
-      vec2 stepC = uPickTexel * clamp(0.85 / max(uZoom, 0.28), 0.75, 2.5);
-      float landAdj = step(0.5, decodeId(vUv + vec2(stepC.x, 0.0)))
-                    + step(0.5, decodeId(vUv - vec2(stepC.x, 0.0)))
-                    + step(0.5, decodeId(vUv + vec2(0.0, stepC.y)))
-                    + step(0.5, decodeId(vUv - vec2(0.0, stepC.y)));
-      if (landAdj > 0.5) {
-        col = mix(col, vec3(0.07, 0.05, 0.03), 0.76);
+      // Crisp coastal ink contour on water rim (skip in deep ocean)
+      if (coastDist < 0.12) {
+        vec2 stepC = uPickTexel * clamp(0.85 / max(uZoom, 0.28), 0.75, 2.5);
+        float landAdj = step(0.5, decodeId(vUv + vec2(stepC.x, 0.0)))
+                      + step(0.5, decodeId(vUv - vec2(stepC.x, 0.0)))
+                      + step(0.5, decodeId(vUv + vec2(0.0, stepC.y)))
+                      + step(0.5, decodeId(vUv - vec2(0.0, stepC.y)));
+        if (landAdj > 0.5) {
+          col = mix(col, vec3(0.07, 0.05, 0.03), 0.76);
+        }
       }
 
       // Faint vintage nautical parchment grain
@@ -316,8 +320,7 @@ const _FRAGMENT_SHADER = `
     // Zoom-adaptive border sampling offsets (consistent screen-space width!)
     float zScale = clamp(1.0 / max(uZoom, 0.22), 0.68, 2.75);
     vec2 t1 = uPickTexel * (0.95 * zScale);
-    vec2 t2 = uPickTexel * (3.4 * zScale);
-    vec2 t3 = uPickTexel * (6.8 * zScale);
+    vec2 t2 = uPickTexel * (3.6 * zScale);
 
     // 4-tap hairline check (internal province mesh, international border, coast)
     float nR = decodeId(vUv + vec2(t1.x, 0.0));
@@ -338,59 +341,50 @@ const _FRAGMENT_SHADER = `
                   || (oU > 0.0 && abs(oU - myOwner) > 0.5)
                   || (oD > 0.0 && abs(oD - myOwner) > 0.5);
 
-    // Wider EU4 inner-border glow ribbon (8-tap directional ring at t2 & t3)
-    vec2 diag2 = t2 * 0.707;
-    float wIds[8];
-    wIds[0] = decodeId(vUv + vec2(t2.x, 0.0));
-    wIds[1] = decodeId(vUv - vec2(t2.x, 0.0));
-    wIds[2] = decodeId(vUv + vec2(0.0, t2.y));
-    wIds[3] = decodeId(vUv - vec2(0.0, t2.y));
-    wIds[4] = decodeId(vUv + vec2(diag2.x, diag2.y));
-    wIds[5] = decodeId(vUv + vec2(-diag2.x, diag2.y));
-    wIds[6] = decodeId(vUv + vec2(diag2.x, -diag2.y));
-    wIds[7] = decodeId(vUv + vec2(-diag2.x, -diag2.y));
-
     float intlProx = 0.0;
     float coastProx = 0.0;
     float warProx = 0.0;
     float selProx = 0.0;
     float hovProx = 0.0;
 
-    for (int i = 0; i < 8; i++) {
-      float nid = wIds[i];
-      if (nid < 0.5) {
-        coastProx += 0.14;
-      } else if (abs(nid - id) > 0.5) {
-        if (isSelected) selProx += 0.25;
-        if (isHovered) hovProx += 0.22;
-        ivec2 nCoord = lutCoord(nid);
-        vec4 nLut1 = texelFetch(uColorLUT, nCoord, 0);
-        vec4 nLut2 = texelFetch(uOwnerLUT, nCoord, 0);
-        float nOwn = decodeOwner(nLut1, nLut2);
-        if (abs(nOwn - myOwner) > 0.5) {
-          intlProx += 0.22;
-          float nFlags = floor(nLut1.a * 255.0 + 0.5);
-          bool nWar = hasFlag(nFlags, 16.0);
-          bool nPlr = hasFlag(nFlags, 8.0);
-          if ((isPlayer && nWar) || (isWarEnemy && nPlr)) {
-            warProx += 0.28;
+    // Wider EU4 inner-border glow ribbon (8-tap directional ring; skipped in Terrain mode unless selected/hovered)
+    if (uMapMode != 1 || isSelected || isHovered) {
+      vec2 diag2 = t2 * 0.707;
+      float wIds[8];
+      wIds[0] = decodeId(vUv + vec2(t2.x, 0.0));
+      wIds[1] = decodeId(vUv - vec2(t2.x, 0.0));
+      wIds[2] = decodeId(vUv + vec2(0.0, t2.y));
+      wIds[3] = decodeId(vUv - vec2(0.0, t2.y));
+      wIds[4] = decodeId(vUv + vec2(diag2.x, diag2.y));
+      wIds[5] = decodeId(vUv + vec2(-diag2.x, diag2.y));
+      wIds[6] = decodeId(vUv + vec2(diag2.x, -diag2.y));
+      wIds[7] = decodeId(vUv + vec2(-diag2.x, -diag2.y));
+
+      for (int i = 0; i < 8; i++) {
+        float nid = wIds[i];
+        if (nid < 0.5) {
+          coastProx += 0.14;
+        } else if (abs(nid - id) > 0.5) {
+          if (isSelected) selProx += 0.25;
+          if (isHovered) hovProx += 0.22;
+          ivec2 nCoord = lutCoord(nid);
+          vec4 nLut1 = texelFetch(uColorLUT, nCoord, 0);
+          vec4 nLut2 = texelFetch(uOwnerLUT, nCoord, 0);
+          float nOwn = decodeOwner(nLut1, nLut2);
+          if (abs(nOwn - myOwner) > 0.5) {
+            intlProx += 0.28;
+            float nFlags = floor(nLut1.a * 255.0 + 0.5);
+            bool nWar = hasFlag(nFlags, 16.0);
+            bool nPlr = hasFlag(nFlags, 8.0);
+            if ((isPlayer && nWar) || (isWarEnemy && nPlr)) {
+              warProx += 0.28;
+            }
           }
         }
       }
     }
 
-    // Outer soft ribbon at t3 for lush EU4 border gradient
-    float o3R = decodeId(vUv + vec2(t3.x, 0.0));
-    float o3L = decodeId(vUv - vec2(t3.x, 0.0));
-    float o3U = decodeId(vUv + vec2(0.0, t3.y));
-    float o3D = decodeId(vUv - vec2(0.0, t3.y));
-    float softIntl = 0.0;
-    if (o3R >= 0.5 && abs(decodeOwnerAt(lutCoord(o3R)) - myOwner) > 0.5) softIntl += 0.22;
-    if (o3L >= 0.5 && abs(decodeOwnerAt(lutCoord(o3L)) - myOwner) > 0.5) softIntl += 0.22;
-    if (o3U >= 0.5 && abs(decodeOwnerAt(lutCoord(o3U)) - myOwner) > 0.5) softIntl += 0.22;
-    if (o3D >= 0.5 && abs(decodeOwnerAt(lutCoord(o3D)) - myOwner) > 0.5) softIntl += 0.22;
-
-    float innerGlow = clamp(intlProx + softIntl * 0.65, 0.0, 1.0);
+    float innerGlow = clamp(intlProx, 0.0, 1.0);
     if (uMapMode != 1) {
       vec3 ribbonCol = boostSat(fillCol, 1.48) * 0.72;
       col = mix(col, ribbonCol, innerGlow * 0.58);
@@ -966,13 +960,13 @@ export class AtlasRenderer {
     const W = this.mapData.w, H = this.mapData.h;
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: true,
+      antialias: false,
       alpha: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
     });
     this.renderer.setClearColor(0x11283b, 1);
-    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setPixelRatio(1);
 
     this.scene = new THREE.Scene();
     this.fov = 40;
@@ -1034,8 +1028,8 @@ export class AtlasRenderer {
     this.ownerLUTTex.colorSpace = THREE.NoColorSpace;
     this.ownerLUTTex.flipY = false;
 
-    // Subdivided map mesh (256 x 108 = ~55k tris) for real 3D mountain relief!
-    const geo = new THREE.PlaneGeometry(W, H, 256, 108);
+    // Subdivided map mesh (160 x 72 = ~23k tris) for smooth 3D mountain relief!
+    const geo = new THREE.PlaneGeometry(W, H, 160, 72);
     geo.translate(W * 0.5, H * 0.5, 0);
 
     this.uniforms = {
@@ -1060,7 +1054,7 @@ export class AtlasRenderer {
       vertexShader: _VERTEX_SHADER,
       fragmentShader: _FRAGMENT_SHADER,
       glslVersion: THREE.GLSL3,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     this.mapMesh = new THREE.Mesh(geo, mat);
     this.scene.add(this.mapMesh);
@@ -1138,7 +1132,7 @@ export class AtlasRenderer {
     this.width = Math.max(300, Math.round(rect.width));
     this.height = Math.max(240, Math.round(rect.height));
     this.dpr = Math.min(1.5, window.devicePixelRatio || 1);
-    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setPixelRatio(1);
     this.renderer.setSize(this.width, this.height, false);
     this.canvas.style.width = this.width + 'px';
     this.canvas.style.height = this.height + 'px';
@@ -1186,6 +1180,7 @@ export class AtlasRenderer {
   hasActiveFX(ui) {
     if (this.pulses.length > 0 || this.armyAnim.size > 0) return 'fast';
     if (ui.mapmode === 'trade') return 'slow';
+    if (ui.lowPower) return false;
     // Gentle continuous animation for ocean ripples, sun glint & animated war frontiers
     return 'slow';
   }

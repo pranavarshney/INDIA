@@ -121,6 +121,7 @@ export function bootMandalaGame(mapData) {
     musicOn: false,
     volume: 0.72,
     autoSave: true,
+    lowPower: false,
     showMinimap: true,
     outlinerOpen: true,
     pickSearch: '',
@@ -171,8 +172,13 @@ export function bootMandalaGame(mapData) {
     if (forceOverlay) needsOverlay = true;
   }
   function renderLoop(now = 0) {
+    if (document.hidden) {
+      requestAnimationFrame(renderLoop);
+      return;
+    }
     const gliding = renderer.stepCamera();
-    const fx = renderer.hasActiveFX(ui);
+    const modalOpen = !!ui.modal;
+    const fx = modalOpen ? false : renderer.hasActiveFX(ui);
     const fastFX = fx === 'fast';
     const slowDue = fx === 'slow' && (now - lastSlowDraw >= 33);
     if (needsRender || gliding || fastFX || slowDue) {
@@ -2145,6 +2151,10 @@ export function bootMandalaGame(mapData) {
             <span>Auto-Save Every 5 Turns</span>
             <input type="checkbox" id="sv-auto" ${ui.autoSave ? 'checked' : ''}/>
           </label>
+          <label style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
+            <span>Static Water / Low Power Mode</span>
+            <input type="checkbox" id="sv-lowpower" ${ui.lowPower ? 'checked' : ''}/>
+          </label>
         </div>
         <button class="btn btn-wax" id="sv-menu">Return to Title Menu</button>
       </div>
@@ -2161,6 +2171,7 @@ export function bootMandalaGame(mapData) {
     document.getElementById('sv-vol').oninput = (e) => { ui.volume = Number(e.target.value); sfx.setVolume(ui.volume); };
     document.getElementById('sv-music').onchange = (e) => { if (e.target.checked !== ui.musicOn) ui.musicOn = sfx.toggleMusic(); };
     document.getElementById('sv-auto').onchange = (e) => { ui.autoSave = e.target.checked; };
+    document.getElementById('sv-lowpower').onchange = (e) => { ui.lowPower = e.target.checked; requestRender(false); };
     document.getElementById('sv-imp').onchange = (e) => {
       const f = e.target.files?.[0];
       if (!f) return;

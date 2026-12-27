@@ -22,6 +22,7 @@ export {
   NoColorSpace,
   MathUtils,
   DoubleSide,
+  FrontSide,
   AdditiveBlending,
   GLSL3,
 } from 'three';
